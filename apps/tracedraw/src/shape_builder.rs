@@ -566,14 +566,15 @@ fn open_curve(s: &Shape) -> bool {
     !s.locked && matches!(s.kind, ShapeKind::Path { closed: false, .. })
 }
 
-/// Whether the tool can cut `s`: a closed curve, rectangle, ellipse or
-/// polygon, not locked.
+/// Whether the tool can cut `s`: a closed curve, rectangle, ellipse, pie
+/// or polygon, not locked. A pie (an ellipse cut to a slice) is closed:
+/// it was left out with the arcs, so pies made no parts (#6169).
 fn usable(s: &Shape) -> bool {
     !s.locked
         && match &s.kind {
             ShapeKind::Path { closed, .. } => *closed,
             ShapeKind::Rect { .. } | ShapeKind::Polygon { .. } => true,
-            ShapeKind::Ellipse { arc, .. } => arc.is_none(),
+            ShapeKind::Ellipse { arc, .. } => arc.as_ref().is_none_or(|a| a.pie),
             // A clip frame lends its frame's outline: parts can be made
             // from it, but the clip frame itself is never cut (#4558).
             ShapeKind::ClipFrame { frame, .. } => usable(frame),
@@ -2152,6 +2153,57 @@ mod tests {
     fn page_area(app: &App, id: ShapeId) -> f64 {
         let s = app.doc().find_shape(id).unwrap();
         area(&s.page_path())
+    }
+
+    /// #6169: pies (ellipses cut to a slice) are parts as closed curves
+    /// are: a small pie inside a large one makes the large one's part
+    /// with a hole and the small one's part, as pies and as curves.
+    #[test]
+    fn pies_make_parts() {
+        for curves in [false, true] {
+            let mut app = App::headless();
+            let layer = app.active_layer().unwrap();
+            let mut ids = Vec::new();
+            for (r, a0, a1) in [(Rect::new(0.0, 0.0, 100.0, 100.0), 0.0, 270.0), (Rect::new(55.0, 55.0, 75.0, 75.0), 90.0, 360.0)] {
+                let id = app.engine.new_shape_id();
+                app.run(Command::AddShape {
+                    layer,
+                    shape: Shape::new(
+                        id,
+                        ShapeKind::Ellipse {
+                            rect: r,
+                            arc: Some(tracedraw_core::document::EllipseArc {
+                                start_deg: a0,
+                                end_deg: a1,
+                                pie: true,
+                                inner: 0.0,
+                            }),
+                        },
+                    ),
+                });
+                ids.push(id);
+            }
+            app.select(ids.clone());
+            if curves {
+                app.convert_to_curves();
+                ids = app.selection.clone();
+                app.select(ids.clone());
+            }
+            app.set_tool(Tool::ShapeBuilder);
+            let big = app.builder_part_at(Point::new(20.0, 50.0));
+            let small = app.builder_part_at(Point::new(62.0, 62.0));
+            let (big, small) = (big.expect("the large pie's part"), small.expect("the small pie's part"));
+            let three_quarters = |r: f64| 0.75 * std::f64::consts::PI * r * r;
+            assert!((area(&small) - three_quarters(10.0)).abs() < 2.0, "curves {curves}: {}", area(&small));
+            let rest = three_quarters(50.0) - three_quarters(10.0);
+            assert!((area(&big) - rest).abs() < 10.0, "curves {curves}: {} for {rest}", area(&big));
+            // A part taken is made, from the pies as they are.
+            if !curves {
+                app.builder_take(Point::new(62.0, 62.0));
+                app.builder_finish(false);
+                assert!(app.selection.iter().any(|id| !ids.contains(id)), "a new object");
+            }
+        }
     }
 
     /// #6003: a part cut by a circle, a square, an open curve and the

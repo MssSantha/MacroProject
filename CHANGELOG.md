@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape Builder: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
 - Print on macOS and Linux: the printers are listed when the system answers in another language than English, as macOS does in the desktop's language; the list was empty and only the PDF choices showed (#6167).
 - Smudge: a stroke into a straight side changes the side only under the nib; the rest of the side stays straight. The side was drawn again whole with the dent in it and bowed out up to its corners (#6155).
 - Multipage View: Page Overview opens from it, in its place, and closing Page Overview goes back to the Multipage View; it did nothing while the Multipage View was on (#6159).
