@@ -419,8 +419,30 @@ impl App {
         }
         if on {
             self.page_sorter = false;
+            self.sorter_left_multipage = false;
         }
         self.fit_pending = true;
+    }
+
+    /// Open or close Page Overview. Opened from the Multipage View it
+    /// takes that view's place, and closing it brings the view back; it
+    /// did not open from there at all (#6159).
+    pub fn set_page_sorter(&mut self, on: bool) {
+        if on == self.page_sorter {
+            return;
+        }
+        if on {
+            self.sorter_left_multipage = self.multipage;
+            if self.multipage {
+                self.set_multipage(false);
+            }
+            self.page_sorter = true;
+        } else {
+            self.page_sorter = false;
+            if std::mem::take(&mut self.sorter_left_multipage) {
+                self.set_multipage(true);
+            }
+        }
     }
 
     /// The page at `index` made current: the layer picked in the Objects
@@ -1625,6 +1647,34 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(renders(&app) >= at_rest + 3);
+    }
+
+    /// #6159: Page Overview opens from the Multipage View, in its
+    /// place, and closing it goes back to the Multipage View.
+    #[test]
+    fn page_overview_opens_from_the_multipage_view_and_goes_back() {
+        let mut app = App::headless();
+        app.show_welcome = false;
+        for _ in 0..3 {
+            app.add_page();
+        }
+        app.page = app.doc().pages[0].id;
+        app.set_multipage(true);
+        app.set_page_sorter(true);
+        assert!(app.page_sorter && !app.multipage, "Page Overview shows");
+        app.set_page_sorter(false);
+        assert!(app.multipage && !app.page_sorter, "back to the Multipage View");
+        // Opened from the single page, it goes back to the single page.
+        app.set_multipage(false);
+        app.set_page_sorter(true);
+        app.set_page_sorter(false);
+        assert!(!app.multipage && !app.page_sorter);
+        // The Multipage View turned on over Page Overview takes its place.
+        app.set_page_sorter(true);
+        app.set_multipage(true);
+        assert!(app.multipage && !app.page_sorter);
+        app.set_multipage(false);
+        assert!(!app.page_sorter, "not back to Page Overview");
     }
 
     /// The other pages' guidelines show in the Multipage View, each

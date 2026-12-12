@@ -7587,8 +7587,14 @@ fn document_general_page(app: &mut App, ui: &mut Ui) {
 fn layout_page(app: &mut App, ui: &mut Ui) {
     let n = app.doc().pages.len();
     ui.label(trf("options.pages_count", &[("n", &n.to_string())]));
-    ui.checkbox(&mut app.page_sorter, tr("menu.view.page_sorter"))
-        .rich_tip(crate::ui::tips::keyed("menu.view.page_sorter"));
+    let mut sorter = app.page_sorter;
+    if ui
+        .checkbox(&mut sorter, tr("menu.view.page_sorter"))
+        .rich_tip(crate::ui::tips::keyed("menu.view.page_sorter"))
+        .changed()
+    {
+        app.set_page_sorter(sorter);
+    }
     ui.checkbox(
         &mut app.settings.page_tabs_multi_select,
         tr("options.page_tabs_multi_select"),
