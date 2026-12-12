@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Print on macOS and Linux: the printers are listed when the system answers in another language than English, as macOS does in the desktop's language; the list was empty and only the PDF choices showed (#6167).
 - Smudge: a stroke into a straight side changes the side only under the nib; the rest of the side stays straight. The side was drawn again whole with the dent in it and bowed out up to its corners (#6155).
 - Multipage View: Page Overview opens from it, in its place, and closing Page Overview goes back to the Multipage View; it did nothing while the Multipage View was on (#6159).
 - Navigator: in the Multipage View it shows every page where it sits, with the part on the screen framed, so moving over it goes to any page; it showed the current page only (#6158).
