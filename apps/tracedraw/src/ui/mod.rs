@@ -1752,14 +1752,22 @@ pub(crate) fn view_navigator(app: &mut App, ui: &mut Ui, corner: egui::Rect, can
         return;
     }
     // Thumbnail of the whole drawing, the page and whatever lies around
-    // it on the desktop (#2053), rendered once per opening.
+    // it on the desktop (#2053), rendered once per opening. In the
+    // Multipage View every page shown, where it sits: it showed the
+    // current page only, so no other page could be reached (#6158).
     let page_rect = app.page_rect();
+    let shown = if app.shows_other_pages() {
+        app.shown_pages()
+    } else {
+        Vec::new()
+    };
     let page = app
         .doc()
         .content_bounds(app.page)
         .ok()
         .flatten()
         .map_or(page_rect, |b| b.union(page_rect));
+    let page = shown.iter().fold(page, |a, (_, r)| a.union(*r));
     // Fit it in a 220 px square without changing its aspect.
     let max_side = 220.0_f32;
     let ratio = (page.height() / page.width().max(1e-6)) as f32;
@@ -1770,7 +1778,12 @@ pub(crate) fn view_navigator(app: &mut App, ui: &mut Ui, corner: egui::Rect, can
     };
     if app.navigator_tex.is_none() {
         let dpi = thumb_w as f64 / page.width() * 25.4;
-        if let Some(pm) = tracedraw_render::render_area_image(app.doc(), app.page, page, dpi) {
+        let picture = if shown.is_empty() {
+            tracedraw_render::render_area_image(app.doc(), app.page, page, dpi)
+        } else {
+            navigator_pages(app, &shown, page, dpi)
+        };
+        if let Some(pm) = picture {
             let (w, h) = (pm.width() as usize, pm.height() as usize);
             let mut rgba = Vec::with_capacity(w * h * 4);
             for px in pm.pixels() {
@@ -1831,7 +1844,12 @@ pub(crate) fn view_navigator(app: &mut App, ui: &mut Ui, corner: egui::Rect, can
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(thumb_w, thumb_h), Sense::hover());
                 let pt = ui.painter();
-                pt.rect_filled(rect, 0.0, egui::Color32::WHITE);
+                let ground = if shown.is_empty() {
+                    egui::Color32::WHITE
+                } else {
+                    Tokens::panel()
+                };
+                pt.rect_filled(rect, 0.0, ground);
                 if let Some(tex) = &app.navigator_tex {
                     pt.image(
                         tex.id(),
@@ -1848,17 +1866,18 @@ pub(crate) fn view_navigator(app: &mut App, ui: &mut Ui, corner: egui::Rect, can
                         rect.max.y - (y - page.y0) as f32 * sy,
                     )
                 };
-                // The page's edge, so the desktop around it can be told.
-                let pr = egui::Rect::from_two_pos(
-                    to_thumb(page_rect.x0, page_rect.y1),
-                    to_thumb(page_rect.x1, page_rect.y0),
-                );
-                pt.rect_stroke(
-                    pr,
-                    0.0,
-                    egui::Stroke::new(1.0, Tokens::text_dim()),
-                    egui::StrokeKind::Inside,
-                );
+                // The page's edge, so the desktop around it can be told;
+                // every page's in the Multipage View.
+                let edges = std::iter::once(page_rect).chain(shown.iter().map(|(_, r)| *r));
+                for r in edges {
+                    let pr = egui::Rect::from_two_pos(to_thumb(r.x0, r.y1), to_thumb(r.x1, r.y0));
+                    pt.rect_stroke(
+                        pr,
+                        0.0,
+                        egui::Stroke::new(1.0, Tokens::text_dim()),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 // Visible area as a rectangle on the thumbnail.
                 let vis = app.view.visible_page_rect(canvas);
                 let vr =
@@ -1917,6 +1936,40 @@ pub(crate) fn view_navigator(app: &mut App, ui: &mut Ui, corner: egui::Rect, can
         app.navigator_pinned = false;
         ui.ctx().request_repaint();
     }
+}
+
+/// The Navigator's picture in the Multipage View: each page shown drawn
+/// where it sits in `area` (the current page's coordinates), at `dpi`,
+/// on nothing between the pages (#6158).
+fn navigator_pages(
+    app: &App,
+    shown: &[(tracedraw_core::PageId, tracedraw_core::geometry::Rect)],
+    area: tracedraw_core::geometry::Rect,
+    dpi: f64,
+) -> Option<tiny_skia::Pixmap> {
+    let zoom = dpi / 25.4;
+    let w = (area.width() * zoom).round().clamp(1.0, 4096.0) as u32;
+    let h = (area.height() * zoom).round().clamp(1.0, 4096.0) as u32;
+    let mut pm = tiny_skia::Pixmap::new(w, h)?;
+    let doc = app.doc();
+    for (id, r) in shown {
+        // The page's own coordinates: its paper from 0, 0.
+        let own = tracedraw_core::geometry::Rect::new(0.0, 0.0, r.width(), r.height());
+        let Some(one) = tracedraw_render::render_area_image(doc, *id, own, dpi) else {
+            continue;
+        };
+        let x = ((r.x0 - area.x0) * zoom).round() as i32;
+        let y = ((area.y1 - r.y1) * zoom).round() as i32;
+        pm.draw_pixmap(
+            x,
+            y,
+            one.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
+    }
+    Some(pm)
 }
 
 /// View > Navigator's command: its key held shows the Navigator.

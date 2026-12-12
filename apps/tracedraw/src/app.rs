@@ -2069,6 +2069,9 @@ pub struct App {
     pub print_range_applied: Option<(usize, String, usize, u32)>,
     pub preview_selected_only: bool,
     pub page_sorter: bool,
+    /// Page Overview took the Multipage View's place when it opened, so
+    /// closing it brings that view back (#6159).
+    pub sorter_left_multipage: bool,
     /// Page Overview: the pages picked with Ctrl+click to move or copy
     /// together (#5721).
     pub overview_picked: Vec<tracedraw_core::PageId>,
@@ -4178,6 +4181,7 @@ impl App {
             print_range_applied: None,
             preview_selected_only: false,
             page_sorter: false,
+            sorter_left_multipage: false,
             overview_picked: Vec::new(),
             multipage: false,
             spread_adopted: Vec::new(),

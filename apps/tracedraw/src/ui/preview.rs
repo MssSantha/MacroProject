@@ -627,7 +627,7 @@ pub fn page_sorter(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.heading(tr("menu.view.page_sorter"));
         if ui.ibutton("preview.back_to_page").clicked() {
-            app.page_sorter = false;
+            app.set_page_sorter(false);
         }
         if ui.ibutton("menu.layout.insert_page").clicked() {
             app.add_page();
@@ -790,7 +790,7 @@ pub fn page_sorter(app: &mut App, ui: &mut Ui) {
         }
         if o.double {
             goto = Some(i);
-            app.page_sorter = false;
+            app.set_page_sorter(false);
         }
         if let Some(to) = o.mv {
             mv = Some((id, to));

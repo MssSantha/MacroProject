@@ -35413,3 +35413,95 @@ fn clicks_on_a_text_place_the_caret_then_select_word_paragraph_and_all() {
     clicks(&ctx, &mut app, 4);
     assert_eq!(app.text_selected(), "Hello world\nSecond line");
 }
+
+/// #6157: in the Multipage View, zoomed in on a page other than the
+/// current one, a drag with the middle button moves the view sideways
+/// over the pages beside it.
+#[test]
+fn the_middle_button_pans_over_the_pages_of_the_multipage_view() {
+    let (ctx, mut app, _) = setup();
+    for _ in 0..9 {
+        app.add_page();
+    }
+    app.page = app.doc().pages[0].id;
+    app.set_multipage(true);
+    let none = Modifiers::NONE;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), none);
+    }
+    let shown = app.shown_pages();
+    let sixth = app.doc().pages[5].id;
+    let r = shown.iter().find(|(id, _)| *id == sixth).expect("page 6").1;
+    let c = app.view.to_screen(r.center());
+    for _ in 0..12 {
+        wheel_notch(&ctx, &mut app, c, none);
+    }
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), none);
+    }
+    let mid = app.canvas_rect.center();
+    let before = app.view.to_screen(Point::new(0.0, 0.0));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(mid)], none);
+    frame(&ctx, &mut app, vec![button(mid, true, PointerButton::Middle, none)], none);
+    let to = mid + egui::vec2(-300.0, 0.0);
+    for i in 1..=6 {
+        let p = mid + (to - mid) * (i as f32 / 6.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(p)], none);
+    }
+    frame(&ctx, &mut app, vec![button(to, false, PointerButton::Middle, none)], none);
+    let after = app.view.to_screen(Point::new(0.0, 0.0));
+    assert!((after.x - before.x) < -250.0, "{before:?} {after:?}");
+}
+
+/// #6158: in the Multipage View the Navigator shows every page where it
+/// sits, and a press on another page's part of its picture takes the
+/// view there; it showed the current page only.
+#[test]
+fn the_navigator_shows_every_page_of_the_multipage_view() {
+    let (ctx, mut app, _) = setup();
+    for _ in 0..9 {
+        app.add_page();
+    }
+    app.page = app.doc().pages[0].id;
+    app.set_multipage(true);
+    let none = Modifiers::NONE;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), none);
+    }
+    let shown = app.shown_pages();
+    let all = shown.iter().skip(1).fold(shown[0].1, |a, (_, r)| a.union(*r));
+    let sixth = app.doc().pages[5].id;
+    let r6 = shown.iter().find(|(id, _)| *id == sixth).expect("page 6").1;
+    app.navigator_pinned = true;
+    frame(&ctx, &mut app, Vec::new(), none);
+    frame(&ctx, &mut app, Vec::new(), none);
+    let tex = app.navigator_tex.as_ref().expect("the picture").size();
+    let ratio = all.height() / all.width();
+    let got = tex[1] as f64 / tex[0] as f64;
+    assert!((got / ratio - 1.0).abs() < 0.05, "all pages: {tex:?} for {all:?}");
+    let area = ctx
+        .memory(|m| m.area_rect(egui::Id::new("view_navigator_popup")))
+        .expect("the Navigator");
+    let m = egui::Frame::popup(&ctx.global_style()).total_margin();
+    let thumb = egui::Rect::from_min_max(
+        area.min + egui::vec2(m.left, m.top),
+        area.max - egui::vec2(m.right, m.bottom),
+    );
+    let c = r6.center();
+    let at = egui::pos2(
+        thumb.min.x + ((c.x - all.x0) / all.width()) as f32 * thumb.width(),
+        thumb.max.y - ((c.y - all.y0) / all.height()) as f32 * thumb.height(),
+    );
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], none);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, Vec::new(), none);
+    let middle = app.view.to_page(app.canvas_rect.center());
+    assert!(
+        (middle.x - c.x).abs() < 10.0 && (middle.y - c.y).abs() < 10.0,
+        "the view goes to page 6: {middle:?} {c:?}"
+    );
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, Vec::new(), none);
+    let after = app.view.to_page(app.canvas_rect.center());
+    assert!((after.x - c.x).abs() < 10.0, "it stays there: {after:?}");
+}

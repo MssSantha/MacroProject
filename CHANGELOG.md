@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Multipage View: Page Overview opens from it, in its place, and closing Page Overview goes back to the Multipage View; it did nothing while the Multipage View was on (#6159).
+- Navigator: in the Multipage View it shows every page where it sits, with the part on the screen framed, so moving over it goes to any page; it showed the current page only (#6158).
+- Palette Generator: Apply to Selection with one object selected fills it with the color picked in the palette; it always took the lightest color (#6156).
 - Start on Windows: the splash shown at once by the system has the curves, nodes and copyright line of the splash that takes its place, so the swap no longer looks like a second splash drawn over the first (#6137).
 - Export: the file size shown for a PNG, JPEG or other bitmap export is measured on rows of the picture drawn at the export's resolution, close to the file's own; it was three or four times too large, so the smaller file looked like a loss of quality (#6152).
 - Interactive Fill: on a line, or an object without a fill, whose outline has a gradient, the tool's nodes are the outline gradient's, so nodes added, coloured or moved change the outline and the Outline panel shows them; they went on the line's hidden fill, so nothing changed (#6148).
