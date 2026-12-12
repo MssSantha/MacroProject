@@ -10956,6 +10956,19 @@ fn selected_name_field(ui: &mut egui::Ui, name: &mut String) -> egui::Response {
 #[cfg(test)]
 pub(crate) mod tests {
 
+    /// #5989: Convert to Bitmap's size estimate is in KB under a
+    /// megabyte and in MB with two decimals from there.
+    #[test]
+    fn the_bitmap_size_shows_megabytes_from_one_megabyte() {
+        use super::uncompressed_size_text as text;
+        assert_eq!(text(1), "1 KB");
+        assert_eq!(text(7934 * 1024), "7.75 MB");
+        assert_eq!(text(1023 * 1024), "1023 KB");
+        assert_eq!(text(1024 * 1024), "1.00 MB");
+        assert_eq!(text(1024 * 1024 + 1), "1.00 MB");
+        assert_eq!(text(3 * 1024 * 1024 + 512 * 1024), "3.50 MB");
+    }
+
     /// #4837: the Print dialog's Preview pane button shows the sheets as
     /// they print beside the settings, a sheet at a time, built again
     /// when the drawing changes; turned off, the pane and its sheets go.
