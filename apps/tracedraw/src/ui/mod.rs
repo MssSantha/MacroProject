@@ -399,9 +399,9 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
-    // The thank-you for the stars on GitHub takes this frame's keys and
-    // clicks while it plays.
-    stars_show::begin(app, ui.ctx());
+    // The thank-you for the stars on GitHub, replayed from Help > About,
+    // takes this frame's keys and clicks while it plays.
+    stars_show::begin(ui.ctx());
     let steps = app.step_merge_start();
     // The Color Eyedropper's sample of the window's pixels (#3040).
     app.screen_sample_frame(ui.ctx());

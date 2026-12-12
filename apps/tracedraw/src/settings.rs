@@ -758,8 +758,9 @@ pub struct Settings {
     /// draws less, for slower graphics).
     #[serde(default = "default_true")]
     pub ui_shadows: bool,
-    /// The thank-you for the stars on GitHub was shown once
-    /// (`ui::stars_show`).
+    /// The thank-you for the stars on GitHub was shown once at a start
+    /// (0.60.1); it now plays only from Help > About, and this is kept so
+    /// settings files keep reading the same.
     #[serde(default)]
     pub stars_milestone_shown: bool,
     /// Customization > Appearance: open menus let the window show
