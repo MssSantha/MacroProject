@@ -8,6 +8,7 @@ full, row-by-row status.
 
 - .cdr save: a dashed outline is marked dashed in its outline record, as files of the program that opens them mark it, so a dashed border no longer opens there as a plain solid line (#5944).
 - Fix: on Windows, the paper chosen in the printer's own settings (Properties in the Print window), such as a custom roll size, now becomes the sheet of the print and of Print Preview, turned as chosen there, instead of the preview keeping the old sheet (#5812).
+- Fix: in a group opened in focus mode, a click or a drag of the Text tool on the letters of a text in the group edits that text, instead of starting a new frame over it on every try (#6102).
 - Speed: two parts of the app asking at once for the layout of a text not laid out yet share the one made first, instead of each laying the text out on its own (#6082).
 - Speed: laying out text no longer copies each cached letter shape before moving it into place, and the key that finds a text's layout again is built from its numbers directly instead of writing them out as text first (#6083).
 - Speed: a paragraph frame that grows with its text (Options > Text > Frames grow with their text) takes its new height from the layout of the text in the frame itself, shared with drawing it, instead of laying the text out again in a very tall frame on every key (#6077).

@@ -254,3 +254,57 @@ mod tests {
         assert!((40..=60).contains(&faded), "{faded}");
     }
 }
+
+#[cfg(test)]
+mod text_in_focus_tests {
+    use super::*;
+    use tracedraw_core::{
+        document::TextSpan,
+        geometry::{Point, Rect},
+        ShapeKind,
+    };
+
+    /// #6102: in a group in focus, a click of the Text tool on the
+    /// letters of the group's text edits that text; it started a new
+    /// paragraph frame over it on every try.
+    #[test]
+    fn the_text_tool_edits_a_text_of_the_group_in_focus() {
+        let mut app = App::headless();
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 80.0, 120.0, 130.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        let t = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("Hello", "Arial", 24.0)],
+                origin: Point::new(20.0, 100.0),
+                frame: None,
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.select(vec![r, t]);
+        app.group_selection();
+        let group = app.selection[0];
+        app.bring_into_focus();
+        app.set_tool(crate::tools::Tool::Text);
+        let shapes = app.doc().pages[0].layers.iter().map(|l| l.shapes.len()).sum::<usize>();
+        let mid = app.doc().shape_on_page(t).expect("text").bounds().center();
+        assert!(app.begin_text_edit_at(mid));
+        assert_eq!(app.text_edit.as_ref().map(|e| e.shape), Some(t));
+        app.text_insert("!");
+        app.finish_text();
+        assert_eq!(app.doc().pages[0].layers.iter().map(|l| l.shapes.len()).sum::<usize>(), shapes, "no new frame");
+        assert_eq!(app.doc().ancestors(t), vec![group]);
+        assert_eq!(app.focus_target(), Some(group));
+        let Some(ShapeKind::Text { spans, .. }) = app.doc().find_shape(t).map(|s| &s.kind) else {
+            panic!("the text");
+        };
+        let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        assert!(text.contains('!'), "{text}");
+    }
+}
