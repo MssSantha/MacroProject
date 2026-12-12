@@ -4487,6 +4487,19 @@ pub fn beside_picture(e: &crate::live::Effect) -> bool {
     matches!(e, crate::live::Effect::Blend { .. })
 }
 
+/// A live effect that mixes the object with what lies beneath it: a
+/// transparency in a merge mode other than Normal. With bitmap effects
+/// on the object it is left out of the picture, which is drawn on
+/// nothing, and kept on the picture in the drawing, where there is a
+/// backdrop to mix with (#6144: every mode but Invert looked like Normal).
+pub fn mixes_with_backdrop(e: &crate::live::Effect) -> bool {
+    matches!(
+        e,
+        crate::live::Effect::Transparency { merge, .. }
+            if *merge != crate::live::MergeMode::Normal
+    )
+}
+
 /// The lengths the transform gives the object's x and y unit vectors.
 pub fn transform_scale(t: Affine) -> (f64, f64) {
     let c = t.as_coeffs();
@@ -4713,12 +4726,14 @@ impl Shape {
         plain.raster_fx = None;
         plain.effects.retain(beside_picture);
         let ev = crate::live::evaluate(&plain);
+        let ev_above = ev.above.len();
         let mut children = ev.below;
-        children.push(pic);
         children.extend(ev.above);
         for c in &mut children {
             c.effects.clear();
         }
+        // The picture keeps the merge mode it is drawn with (#6144).
+        children.insert(children.len() - ev_above, pic);
         let mut group = Shape::new(self.id, ShapeKind::Group { children });
         group.visible = self.visible;
         Some(group)
@@ -4746,7 +4761,9 @@ impl Shape {
         s.extra_strokes.clear();
         s.fill_looks = None;
         s.shadow = None;
-        s.effects.clear();
+        // A merge mode mixes the picture with what lies beneath it in the
+        // drawing; the picture itself is made without it (#6144).
+        s.effects.retain(mixes_with_backdrop);
         s.parked_effects.clear();
         s.opacity = 1.0;
         Some(s)

@@ -2893,7 +2893,24 @@ impl Renderer<'_> {
                 // leaves out is drawn as it is (live test of 0.41: the
                 // target was ignored).
                 // An outline set behind the fill is drawn first.
-                for (part, faded) in tracedraw_core::live::transparency_parts(&main, target) {
+                // The object's blur, grain or feather stay on it: they
+                // were dropped with the other effects, so a blurred object
+                // given a merge mode came out sharp (#6144).
+                let soft: Vec<_> = shape
+                    .effects
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e,
+                            tracedraw_core::live::Effect::GaussianBlur { .. }
+                                | tracedraw_core::live::Effect::Grain { .. }
+                                | tracedraw_core::live::Effect::Feather { .. }
+                        )
+                    })
+                    .cloned()
+                    .collect();
+                for (mut part, faded) in tracedraw_core::live::transparency_parts(&main, target) {
+                    part.effects.clone_from(&soft);
                     if faded {
                         self.draw_with_mask(&part, parent, &mask, merge);
                     } else {
@@ -12668,6 +12685,39 @@ mod tests {
         let (left, right) = (px(&pm, 2, 50).0, px(&pm, 18, 50).0);
         assert!(left.abs_diff(right) > 30 && left.max(right) < 255, "{left} {right}");
         assert_eq!(px(&pm, 25, 50), (255, 255, 255));
+    }
+
+    /// #6144: a blurred object with a merge mode (a uniform transparency
+    /// in another mode than Normal) stays blurred, its edge soft, and
+    /// mixes with what lies beneath in that mode.
+    #[test]
+    fn a_merge_mode_keeps_the_objects_blur() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let drawn = |merge: MergeMode| {
+            let white = rect(1, Rect::new(0.0, 0.0, 100.0, 100.0), Color::WHITE);
+            let bottom = rect(2, Rect::new(10.0, 10.0, 90.0, 90.0), Color::rgb8(20, 60, 20));
+            let mut top = rect(3, Rect::new(30.0, 30.0, 70.0, 70.0), Color::rgb8(150, 220, 150));
+            top.effects.push(Effect::GaussianBlur {
+                radius: 2.0,
+                pins: Vec::new(),
+            });
+            top.effects.push(Effect::Transparency {
+                mask: Fill::Solid(Color::rgb8(128, 128, 128)),
+                merge,
+                target: 2,
+            });
+            let (doc, page) = doc_with(vec![white, bottom, top]);
+            render_page_image(&doc, page, 25.4).unwrap()
+        };
+        let add = drawn(MergeMode::Add);
+        // Soft: the pixels just outside and just inside the edge are
+        // between the backdrop and the middle.
+        let (out, inn, mid) = (px(&add, 29, 50).1, px(&add, 31, 50).1, px(&add, 50, 50).1);
+        assert!(60 < out && out < inn && inn < mid, "{out} {inn} {mid}");
+        // Each mode mixes its own way.
+        let multiply = drawn(MergeMode::Multiply);
+        assert!(px(&multiply, 50, 50).1 < 60, "{:?}", px(&multiply, 50, 50));
+        assert_ne!(px(&multiply, 31, 50), px(&add, 31, 50));
     }
 
     /// #3442: a Gaussian blur works on the object and what its blur
