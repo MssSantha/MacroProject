@@ -1983,47 +1983,123 @@ pub fn estimated_size(app: &App, st: &ExportState, preview: &tiny_skia::Pixmap) 
                 * pages,
         ),
         "png" | "jpg" | "bmp" | "tif" | "webp" | "gif" | "psd" | "jxl" => {
-            let enc = if ext == "psd" { "tif" } else { ext };
-            let (w, h) = (preview.width(), preview.height());
-            let bytes = match st.color_mode_for(ext) {
-                ExportColorMode::Rgb => {
-                    encode_raster_with(preview, enc, st.quality, st.webp_lossless, st.tiff()).ok()?
-                }
-                mode @ (ExportColorMode::Gray
-                | ExportColorMode::Paletted
-                | ExportColorMode::BlackWhite)
-                    if ext == "png" =>
-                {
-                    encode_png_in_mode(preview, mode)?
-                }
-                ExportColorMode::Gray => encode_gray(preview, ext, st.quality, st.tiff()).ok()?,
-                ExportColorMode::Paletted | ExportColorMode::BlackWhite => {
-                    encode_raster_with(preview, enc, st.quality, st.webp_lossless, st.tiff()).ok()?
-                }
-                ExportColorMode::Cmyk if ext == "jpg" => tracedraw_io::cmyk_bitmap::cmyk_jpeg(
-                    w,
-                    h,
-                    &ink_pixels(preview),
-                    st.quality,
-                    st.dpi,
-                    None,
-                )?,
-                ExportColorMode::Cmyk if st.tiff_compression != 0 => {
-                    encode_tiff((w, h), &ink_pixels(preview), TiffPixels::Cmyk, st.dpi, st.tiff_compression, None)
-                        .ok()?
-                }
-                ExportColorMode::Cmyk => {
-                    tracedraw_io::cmyk_bitmap::cmyk_tiff(w, h, &ink_pixels(preview), st.dpi, None)?
-                }
-            }
-            .len() as f64;
             let dpi = st.render_dpi();
             let full = (bounds.width() / 25.4 * dpi) * (bounds.height() / 25.4 * dpi);
-            let shown = (preview.width() as f64 * preview.height() as f64).max(1.0);
-            Some((bytes * full / shown * pages as f64) as usize)
+            let area = |pm: &tiny_skia::Pixmap| (pm.width() as f64 * pm.height() as f64).max(1.0);
+            // Rows of the picture drawn at its own resolution, encoded:
+            // a compressed picture does not grow with its pixel count, so
+            // the preview scaled by the pixel count gave three or four
+            // times the real size (#6152: about 1 MB shown for a 94 KB
+            // PNG, taken for a loss of quality).
+            let one = match sampled_raster_bytes(app, st, ext) {
+                Some(b) => b,
+                None => raster_bytes(st, ext, preview)? * full / area(preview),
+            };
+            Some((one * pages as f64) as usize)
         }
         _ => None,
     }
+}
+
+/// About the bytes the export of `st` as `ext` takes, from bands of
+/// rows across its first page drawn at the export's resolution and
+/// encoded as the export is, scaled to all its rows; `None` for a
+/// picture too wide to sample.
+fn sampled_raster_bytes(app: &App, st: &ExportState, ext: &str) -> Option<f64> {
+    /// The pixels drawn for the estimate, all bands together.
+    const SAMPLE: u64 = 1 << 20;
+    const BANDS: u32 = 8;
+    let (doc, _) = export_document(app, st);
+    let page = doc.pages.first()?;
+    let (w, h, view) = tracedraw_render::ViewTransform::whole_page(
+        page.size.width,
+        page.size.height,
+        st.render_dpi() / 25.4,
+    );
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let whole = u64::from(w) * u64::from(h);
+    let rows = (SAMPLE / u64::from(BANDS) / u64::from(w)).min(u64::from(h)) as u32;
+    if whole > SAMPLE && rows < 8 {
+        return None;
+    }
+    let opts = tracedraw_render::RenderOptions {
+        width: w,
+        height: h,
+        view,
+        anti_alias: st.anti_alias,
+        ..Default::default()
+    };
+    let band = |y0: u32, n: u32| -> Option<tiny_skia::Pixmap> {
+        let objects = tracedraw_render::render_page_rows(&doc, page.id, &opts, y0, y0 + n)?;
+        if st.transparent && keeps_alpha(ext) {
+            return Some(objects);
+        }
+        let mut pm = tiny_skia::Pixmap::new(w, n)?;
+        pm.fill(tiny_skia::Color::WHITE);
+        pm.draw_pixmap(
+            0,
+            0,
+            objects.as_ref(),
+            &Default::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        Some(pm)
+    };
+    if whole <= SAMPLE {
+        return raster_bytes(st, ext, &band(0, h)?);
+    }
+    // What a file holds whatever its pixels (its header).
+    let empty = raster_bytes(st, ext, &tiny_skia::Pixmap::new(8, 8)?)?;
+    let mut bytes = 0.0;
+    for i in 0..BANDS {
+        let y0 = ((u64::from(h - rows) * u64::from(i)) / u64::from(BANDS - 1)) as u32;
+        bytes += (raster_bytes(st, ext, &band(y0, rows)?)? - empty).max(0.0);
+    }
+    Some(empty + bytes * f64::from(h) / f64::from(rows * BANDS))
+}
+
+/// The bytes picture `pm` takes in format `ext` with the colour mode,
+/// quality and compression of `st`.
+fn raster_bytes(st: &ExportState, ext: &str, pm: &tiny_skia::Pixmap) -> Option<f64> {
+    let preview = pm;
+    let enc = if ext == "psd" { "tif" } else { ext };
+    let (w, h) = (preview.width(), preview.height());
+    let bytes = match st.color_mode_for(ext) {
+        ExportColorMode::Rgb => {
+            encode_raster_with(preview, enc, st.quality, st.webp_lossless, st.tiff()).ok()?
+        }
+        mode @ (ExportColorMode::Gray
+        | ExportColorMode::Paletted
+        | ExportColorMode::BlackWhite)
+            if ext == "png" =>
+        {
+            encode_png_in_mode(preview, mode)?
+        }
+        ExportColorMode::Gray => encode_gray(preview, ext, st.quality, st.tiff()).ok()?,
+        ExportColorMode::Paletted | ExportColorMode::BlackWhite => {
+            encode_raster_with(preview, enc, st.quality, st.webp_lossless, st.tiff()).ok()?
+        }
+        ExportColorMode::Cmyk if ext == "jpg" => tracedraw_io::cmyk_bitmap::cmyk_jpeg(
+            w,
+            h,
+            &ink_pixels(preview),
+            st.quality,
+            st.dpi,
+            None,
+        )?,
+        ExportColorMode::Cmyk if st.tiff_compression != 0 => {
+            encode_tiff((w, h), &ink_pixels(preview), TiffPixels::Cmyk, st.dpi, st.tiff_compression, None)
+                .ok()?
+        }
+        ExportColorMode::Cmyk => {
+            tracedraw_io::cmyk_bitmap::cmyk_tiff(w, h, &ink_pixels(preview), st.dpi, None)?
+        }
+    }
+    .len();
+    Some(bytes as f64)
 }
 
 /// A byte count for people: "820 KB", "1.4 MB".
@@ -6487,6 +6563,36 @@ mod tests {
         );
         assert!(!words(&curves).contains("Searchable"), "curves");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #6152: the size shown for a PNG or JPEG export is close to the
+    /// file's: it was the preview's bytes times the pixel count, three or
+    /// four times too much (about 1 MB shown for a 94 KB PNG), and the
+    /// small file was taken for a loss of quality. The file has the
+    /// resolution asked for.
+    #[test]
+    fn a_bitmap_exports_size_is_estimated_near_the_files() {
+        let mut app = App::headless();
+        app.new_shape(ShapeKind::Ellipse {
+            rect: Rect::new(10.0, 10.0, 100.0, 60.0),
+            arc: None,
+        });
+        for format in [2, 3] {
+            let st = ExportState {
+                format,
+                dpi: 300.0,
+                ..ExportState::default()
+            };
+            let (_, ext) = EXPORT_FORMATS[format];
+            let (doc, _) = export_document(&app, &st);
+            let file = page_file(&doc, 0, ext, &st, None).expect("a file");
+            let img = image::load_from_memory(&file).expect("a picture");
+            assert_eq!((img.width(), img.height()), (2481, 3508), "A4 at 300 dpi");
+            let pm = preview(&app, &st, 200).expect("preview");
+            let est = estimated_size(&app, &st, &pm).expect("estimate") as f64;
+            let real = file.len() as f64;
+            assert!((est / real - 1.0).abs() < 0.25, "{ext}: {est} for {real}");
+        }
     }
 
     #[test]
