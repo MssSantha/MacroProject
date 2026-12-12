@@ -253,13 +253,18 @@ pub fn zip_external_streams<R: Read + Seek>(
 ) -> Vec<Vec<u8>> {
     data_files
         .iter()
-        .map(|name| {
-            zip_external_member(archive, name).unwrap_or_else(|| {
-                log::warn!("data stream {name} listed but missing from the archive");
-                Vec::new()
-            })
-        })
+        .map(|name| zip_external_member_or_empty(archive, name))
         .collect()
+}
+
+fn zip_external_member_or_empty<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+) -> Vec<u8> {
+    zip_external_member(archive, name).unwrap_or_else(|| {
+        log::warn!("data stream {name} listed but missing from the archive");
+        Vec::new()
+    })
 }
 
 /// Read an external data member (`content/data/<name>`) from a ZIP file.
@@ -416,6 +421,9 @@ impl StreamPlan {
                     }
                     match out {
                         Ok(bytes) => {
+                            if cut_short(bytes.len() as u64, limit, declared) {
+                                log::warn!("{path} inflates past {limit} bytes; cut off there");
+                            }
                             streams.push(bytes);
                             continue;
                         }
@@ -426,11 +434,7 @@ impl StreamPlan {
                     }
                 }
             }
-            streams.push(
-                zip_external_member(archive, name)
-                    .unwrap_or_default()
-                    .into(),
-            );
+            streams.push(zip_external_member_or_empty(archive, name).into());
         }
         Ok(streams)
     }
