@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Smudge: a stroke into a straight side changes the side only under the nib; the rest of the side stays straight. The side was drawn again whole with the dent in it and bowed out up to its corners (#6155).
 - Multipage View: Page Overview opens from it, in its place, and closing Page Overview goes back to the Multipage View; it did nothing while the Multipage View was on (#6159).
 - Navigator: in the Multipage View it shows every page where it sits, with the part on the screen framed, so moving over it goes to any page; it showed the current page only (#6158).
 - Palette Generator: Apply to Selection with one object selected fills it with the color picked in the palette; it always took the lightest color (#6156).
