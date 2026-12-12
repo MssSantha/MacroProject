@@ -5047,7 +5047,10 @@ impl<'a> Ctx<'a> {
     /// face in percent of the near one at 80 (u16; 80 in the one file
     /// seen, whose far faces lie a fifth of the way towards the point)
     /// and the colour of the faces as a sized colour (byte 1, length 12,
-    /// the colour) at 89. None when the record is not laid out so.
+    /// the colour) at 89, two more colours at 132 and 175 and a flags
+    /// byte at 218: 2 in the file with one colour (#5999), 4 in the one
+    /// whose faces are shaded from the second colour to the third
+    /// (#6067). None when the record is not laid out so.
     fn extrusion_entry(&mut self, d: &'a [u8], at: usize) -> Option<ExtrudeEntry> {
         let rec = at.checked_add(6)?;
         if self.reader_at(d, rec).u32()? != 1300 || self.reader_at(d, rec + 4).u32()? < 98 {
@@ -5060,16 +5063,30 @@ impl<'a> Ctx<'a> {
         if !(1..=99).contains(&size) {
             return None;
         }
-        let mut r = self.reader_at(d, rec + 89);
-        let color = if r.u8()? == 1 && r.u32()? == 12 {
-            self.read_color(&mut r)
+        let flags = self.reader_at(d, rec + 218).u8().unwrap_or(0);
+        let mut color_at = |at: usize| {
+            let mut r = self.reader_at(d, at);
+            if r.u8()? == 1 && r.u32()? == 12 {
+                self.read_color(&mut r)
+            } else {
+                None
+            }
+        };
+        let color = color_at(rec + 89);
+        // Shaded faces (#6067): the flags after the third colour have 4
+        // where the faces with one colour (#5999) have 2; the shade runs
+        // from the second colour at the object to the third at the far
+        // face.
+        let shade = if flags & 0x06 == 0x04 {
+            color_at(rec + 132).zip(color_at(rec + 175))
         } else {
             None
         };
         Some(ExtrudeEntry {
             vanishing: Point::new(x, y),
             share: f64::from(100 - size) / 100.0,
-            color,
+            color: if shade.is_some() { None } else { color },
+            shade,
         })
     }
 
@@ -5946,8 +5963,8 @@ impl<'a> Ctx<'a> {
                     depth: tracedraw_core::geometry::Vec2::ZERO,
                     vanishing: Some(shape.transform.inverse() * on_page),
                     amount: x.share,
-                    shade_from: None,
-                    shade_to: None,
+                    shade_from: x.shade.map(|s| s.0),
+                    shade_to: x.shade.map(|s| s.1),
                     light_angle: 135.0,
                     light_intensity: 0.0,
                     bevel: 0.0,
@@ -9501,6 +9518,8 @@ struct ExtrudeEntry {
     vanishing: Point,
     share: f64,
     color: Option<Color>,
+    /// The colours the faces are shaded from (at the object) and to.
+    shade: Option<(Color, Color)>,
 }
 
 /// The distortion entry of a version 16+ `trfd` (type 0x10) and the
@@ -20455,7 +20474,7 @@ pub(crate) mod tests {
     /// 291): three rows of 16.16 values with 1 on the diagonal, the
     /// vanishing point at 68, 5080000 at 76, the far face's size in
     /// percent at 80 and the colour of the faces at 89.
-    fn trfd_extrusion(vanishing: (i32, i32), size: u16, marker: u32) -> Vec<u8> {
+    fn trfd_extrusion(vanishing: (i32, i32), size: u16, marker: u32, shade: bool) -> Vec<u8> {
         let mut r = u32s(&[marker, 291]);
         for row in 0..3 {
             let mut cells = [0u32; 5];
@@ -20469,6 +20488,16 @@ pub(crate) mod tests {
         r.extend_from_slice(&u32s(&[12]));
         r.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
         r.resize(299, 0);
+        if shade {
+            // As #6067's file: magenta-violet shaded to black, flags 0x85.
+            for (at, model, ink) in [(132, 3, [0x33, 0xcc, 0, 0x33]), (175, 2, [0, 0, 0, 100])] {
+                r[at] = 1;
+                r[at + 1..at + 5].copy_from_slice(&12u32.to_le_bytes());
+                r[at + 5..at + 13].copy_from_slice(&[model, 0, 5, 0, 0, 0, 0, 0]);
+                r[at + 13..at + 17].copy_from_slice(&ink);
+            }
+            r[218] = 0x85;
+        }
         let mut b = vec![0u8; 6];
         b.extend_from_slice(&r);
         trfd_entry(4, &b)
@@ -20484,7 +20513,7 @@ pub(crate) mod tests {
     fn an_extrusion_entry_becomes_a_live_extrusion() {
         let entry = trfd_v16(&[
             trfd_matrix([1.0, 0.0, 200_000.0, 0.0, 1.0, 0.0]),
-            trfd_extrusion((500_000, -300_000), 80, 1300),
+            trfd_extrusion((500_000, -300_000), 80, 1300, false),
             trfd_matrix([1.0, 0.0, 100_000.0, 0.0, 1.0, 0.0]),
         ]);
         let (doc, rep) = envelope_file(entry, &[], false);
@@ -20514,7 +20543,7 @@ pub(crate) mod tests {
         assert!((b.x0 - 157.0).abs() < 1e-6 && (b.y1 - 137.0).abs() < 1e-6, "{b:?}");
         assert!((b.x1 - 171.0).abs() < 1e-6 && (b.y0 - 121.0).abs() < 1e-6, "{b:?}");
         // A record laid out otherwise is not read, and says so.
-        let entry = trfd_v16(&[trfd_extrusion((0, 0), 80, 1301)]);
+        let entry = trfd_v16(&[trfd_extrusion((0, 0), 80, 1301, false)]);
         let (doc, rep) = envelope_file(entry, &[], false);
         assert!(doc.pages[0].layers[0].shapes[0].effects.is_empty());
         assert!(
@@ -20522,6 +20551,29 @@ pub(crate) mod tests {
             "{:?}",
             rep.warnings
         );
+    }
+
+    /// An extrusion whose faces are shaded (#6067): flags 0x85 after the
+    /// third colour, the faces shaded from the second colour (at the
+    /// object) to the third (black) instead of the first one solid.
+    #[test]
+    fn a_shaded_extrusion_entry_shades_its_faces() {
+        let entry = trfd_v16(&[trfd_extrusion((500_000, -300_000), 80, 1300, true)]);
+        let (doc, rep) = envelope_file(entry, &[], false);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let s = &doc.pages[0].layers[0].shapes[0];
+        let [tracedraw_core::live::Effect::Extrude {
+            solid,
+            shade_from,
+            shade_to,
+            ..
+        }] = s.effects.as_slice()
+        else {
+            panic!("{:?}", s.effects);
+        };
+        assert_eq!(*solid, None);
+        assert_eq!(*shade_from, Some(Color::cmyk_pct(20.0, 80.0, 0.0, 20.0)));
+        assert_eq!(*shade_to, Some(Color::cmyk_pct(0.0, 0.0, 0.0, 100.0)));
     }
 
     #[test]

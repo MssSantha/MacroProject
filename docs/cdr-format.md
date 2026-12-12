@@ -681,9 +681,18 @@ entry and kept on the object; the far face lies `(100 - u16 at 80) /
 100` of the way to the point (a fifth here: the linked group's `bbox`
 reaches 3.4 mm below the text's, a fifth of the 17 mm to the point); the
 faces take the first colour (black on screen, as the preview shows
-them; whether it is a solid colour or the colours make a shade is not
-known). Not read: the turn in space, the lights, the colouring mode, the
-bevel (the second record, taken to be its depth and angle). Not written.
+them). Not read: the turn in space, the lights, the bevel (the second
+record, taken to be its depth and angle). Not written.
+
+A second version 27 file, the reporter's drawing of #6067 (2026-12-12,
+not committed), lays the record out the same way: the colours at 89, 132
+and 175 (43 bytes each), then a flags byte at 218. Its extrusion's faces
+are shaded on its preview picture from the object's colour beside the
+object to black at the far face; its flags byte is 0x85, the second
+colour is the object's and the third is 100 % black. The #5999 file,
+whose faces are one colour, has 0x83 there. Status: assumed (two files).
+Read: with 4 set and 2 clear in the flags the faces are shaded from the
+second colour to the third, else they take the first colour.
 
 **Perspective shadows from the left or right edge.** In a drop shadow
 record of kind 4 after its object, the u32 at 36 is the edge the shadow
