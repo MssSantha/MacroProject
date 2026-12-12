@@ -109,7 +109,7 @@ pub struct FontSystem {
 
 /// Register this engine as the core's text outliner (call once at startup).
 pub fn install() {
-    tracedraw_core::document::text_outline::set(|req| fonts().outline_cached(req).as_ref().clone());
+    tracedraw_core::document::text_outline::set_shared(|req| fonts().outline_cached(req));
     tracedraw_core::document::text_outline::set_bounds(|req| fonts().bounds_cached(req));
     tracedraw_core::document::text_outline::set_prepared(
         |req, tab_step| FontSystem::key_of(req, true, tab_step),
