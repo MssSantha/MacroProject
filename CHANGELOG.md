@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Interactive Fill: on a line, or an object without a fill, whose outline has a gradient, the tool's nodes are the outline gradient's, so nodes added, coloured or moved change the outline and the Outline panel shows them; they went on the line's hidden fill, so nothing changed (#6148).
 - Contour: in inches (or another large unit) the mouse wheel and the arrows of the offset box step a hundredth of an inch, about a millimetre, instead of a whole inch, so the offset no longer jumps between 0 and 1 in (#6142).
 - Transparency: an object with a Gaussian blur (live, or as a bitmap effect) given a uniform transparency in a merge mode now mixes with what lies beneath it in that mode, its blur kept; every mode but Invert looked like Normal (#6144).
 - Fix: a `.cdr` extrusion whose sides are shaded from the object's colour to another colour opens shaded that way, instead of in one solid colour (#6067).
