@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Start on Windows: the splash shown at once by the system has the curves, nodes and copyright line of the splash that takes its place, so the swap no longer looks like a second splash drawn over the first (#6137).
 - Export: the file size shown for a PNG, JPEG or other bitmap export is measured on rows of the picture drawn at the export's resolution, close to the file's own; it was three or four times too large, so the smaller file looked like a loss of quality (#6152).
 - Interactive Fill: on a line, or an object without a fill, whose outline has a gradient, the tool's nodes are the outline gradient's, so nodes added, coloured or moved change the outline and the Outline panel shows them; they went on the line's hidden fill, so nothing changed (#6148).
 - Contour: in inches (or another large unit) the mouse wheel and the arrows of the offset box step a hundredth of an inch, about a millimetre, instead of a whole inch, so the offset no longer jumps between 0 and 1 in (#6142).
