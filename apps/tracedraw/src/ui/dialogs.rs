@@ -2014,6 +2014,18 @@ fn desktop_app_message(app: &mut App, ctx: &egui::Context, text: &str, close: &m
     *close = true;
 }
 
+/// The size of the bitmap Convert to Bitmap makes (#5989): whole KB under
+/// a megabyte, then MB with two decimals (1 MB is 1024 KB, as the KB are
+/// counted).
+fn uncompressed_size_text(bytes: u64) -> String {
+    let kb = bytes.div_ceil(1024);
+    if kb < 1024 {
+        format!("{kb} KB")
+    } else {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 /// Convert to Bitmap: Resolution (a list and a value), Color mode,
 /// Dithered (256 colours or fewer), Always overprint black,
 /// Anti-aliasing, Transparent background and the uncompressed size.
@@ -2100,13 +2112,13 @@ fn convert_fields(app: &App, ui: &mut Ui, o: &mut crate::bitmap_modes::ConvertOp
     if let Some(b) = app.convert_to_bitmap_area() {
         let w = (b.width() / 25.4 * o.dpi).ceil().max(1.0) as u64;
         let h = (b.height() / 25.4 * o.dpi).ceil().max(1.0) as u64;
-        let kb = o.bytes(w, h).div_ceil(1024);
+        let size = uncompressed_size_text(o.bytes(w, h));
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(trf(
                 "dialog.uncompressed_size",
                 &[
-                    ("size", &format!("{kb} KB")),
+                    ("size", &size),
                     ("w", &w.to_string()),
                     ("h", &h.to_string()),
                 ],
