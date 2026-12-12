@@ -740,6 +740,12 @@ fn page_file(
                         .ok_or("render failed")?;
                     let bytes = if ext == "jpg" {
                         tracedraw_io::cmyk_bitmap::cmyk_jpeg(w, h, &ink, st.quality, st.dpi, icc)
+                    } else if ext == "tif" && st.transparent {
+                        // A see-through CMYK TIFF keeps its alpha (#6132):
+                        // the paper was written as no ink, opaque.
+                        let inks = with_alpha(doc, pid, st, (w, h), &ink)
+                            .ok_or("render failed")?;
+                        encode_tiff((w, h), &inks, TiffPixels::CmykA, st.dpi, st.tiff_compression, icc).ok()
                     } else {
                         // One TIFF writer for every mode, compressed or
                         // not, a BigTIFF past 4 GB (#4802, #5011).
@@ -1613,6 +1619,8 @@ enum TiffPixels {
     Rgba,
     /// Ink coverages, 0 = no ink.
     Cmyk,
+    /// Ink coverages and an alpha: a see-through CMYK TIFF (#6132).
+    CmykA,
 }
 
 impl TiffPixels {
@@ -1622,6 +1630,7 @@ impl TiffPixels {
             TiffPixels::GrayA => 2,
             TiffPixels::Rgb => 3,
             TiffPixels::Rgba | TiffPixels::Cmyk => 4,
+            TiffPixels::CmykA => 5,
         }
     }
 }
@@ -1696,9 +1705,15 @@ fn encode_tiff(
             }
             // InkSet 1: cyan, magenta, yellow and black.
             TiffPixels::Cmyk => tag(&mut image, tiff::tags::Tag::Unknown(332), &[1])?,
+            TiffPixels::CmykA => {
+                tag(&mut image, tiff::tags::Tag::Unknown(332), &[1])?;
+                tag(&mut image, tiff::tags::Tag::ExtraSamples, &[2])?
+            }
             _ => {}
         }
-        if let (TiffPixels::Cmyk, Some(icc)) = (kind, icc.filter(|i| !i.is_empty())) {
+        if let (TiffPixels::Cmyk | TiffPixels::CmykA, Some(icc)) =
+            (kind, icc.filter(|i| !i.is_empty()))
+        {
             image
                 .encoder()
                 .write_tag(tiff::tags::Tag::IccProfile, icc)
@@ -1739,8 +1754,53 @@ fn encode_tiff(
         TiffPixels::Rgb => go!(colortype::RGB8),
         TiffPixels::Rgba => go!(colortype::RGBA8),
         TiffPixels::Cmyk => go!(colortype::CMYK8),
+        TiffPixels::CmykA => go!(colortype::CMYKA8),
     }?;
     Ok(file.into_inner())
+}
+
+/// The inks of page `pid` (`ink`, 4 bytes a pixel, as [`cmyk_pixels`]
+/// gives them, the paper no ink) with an alpha: what the page covers,
+/// drawn on nothing. Each pixel's inks are its own, not thinned by how
+/// much of it is covered (unassociated alpha), as a see-through TIFF
+/// keeps them (#6132). None when the two pictures are not the same size.
+fn with_alpha(
+    doc: &Document,
+    pid: tracedraw_core::PageId,
+    st: &ExportState,
+    (w, h): (u32, u32),
+    ink: &[u8],
+) -> Option<Vec<u8>> {
+    let p = doc.page(pid).ok()?;
+    let (cw, ch, view) =
+        tracedraw_render::ViewTransform::whole_page(p.size.width, p.size.height, st.render_dpi() / 25.4);
+    if (cw, ch) != (w, h) {
+        return None;
+    }
+    let clear = tracedraw_render::render_page(
+        doc,
+        pid,
+        &tracedraw_render::RenderOptions {
+            width: w,
+            height: h,
+            view,
+            anti_alias: st.anti_alias,
+            ..tracedraw_render::RenderOptions::default()
+        },
+    )?;
+    let mut out = Vec::with_capacity(w as usize * h as usize * 5);
+    for (px, c) in ink.chunks_exact(4).zip(clear.pixels()) {
+        let a = c.alpha();
+        for &v in px {
+            out.push(if a == 0 {
+                0
+            } else {
+                (u32::from(v) * 255 / u32::from(a)).min(255) as u8
+            });
+        }
+        out.push(a);
+    }
+    Some(out)
 }
 
 /// Fit the page into a square icon, preserving its proportions. Draw into
@@ -9281,6 +9341,25 @@ mod scratch_191 {
         assert_eq!(px[(7 * 10 + 2) * 2 + 1], 255, "the square is opaque");
         // Red's own grey, not red over white.
         assert!(px[(7 * 10 + 2) * 2] < 200, "{}", px[(7 * 10 + 2) * 2]);
+        // #6132: CMYK with transparency keeps its alpha too, the paper
+        // clear and the square's inks its own.
+        let st = super::ExportState {
+            dpi: 25.4,
+            transparent: true,
+            tiff_compression: 1,
+            color_mode: 1,
+            ..Default::default()
+        };
+        let (_, color, res, (w, h), px) = read(&super::page_file(&doc, 0, "tif", &st, None).expect("tif"));
+        assert_eq!(color, tiff::ColorType::CMYKA(8));
+        assert!((res - 25.4).abs() < 0.01);
+        assert_eq!((w, h), (10, 10));
+        let at = |x: usize, y: usize| &px[(y * 10 + x) * 5..(y * 10 + x) * 5 + 5];
+        assert_eq!(at(8, 1)[4], 0, "paper is clear");
+        // Red: magenta and yellow, no cyan, opaque.
+        let red = at(2, 7);
+        assert_eq!(red[4], 255, "the square is opaque");
+        assert!(red[0] < 20 && red[1] > 200 && red[2] > 200, "{red:?}");
     }
 
     /// #5011: the strips of a large grey page come out grey, with alpha

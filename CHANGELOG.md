@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Fix: a `.cdr` extrusion whose sides are shaded from the object's colour to another colour opens shaded that way, instead of in one solid colour (#6067).
+- Fix: a TIFF exported in CMYK with Transparent background ticked keeps its see-through background, as the RGB and grey ones do, instead of coming out on an opaque sheet (#6132).
 - .cdr save: a dashed outline is marked dashed in its outline record, as files of the program that opens them mark it, so a dashed border no longer opens there as a plain solid line (#5944).
 - Fix: on Windows, the paper chosen in the printer's own settings (Properties in the Print window), such as a custom roll size, now becomes the sheet of the print and of Print Preview, turned as chosen there, instead of the preview keeping the old sheet (#5812).
 - Fix: in a group opened in focus mode, a click or a drag of the Text tool on the letters of a text in the group edits that text, instead of starting a new frame over it on every try (#6102).
