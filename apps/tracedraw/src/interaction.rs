@@ -1933,6 +1933,10 @@ impl App {
             // docker while the row was aimed at (#4838).
             || (matches!(self.drag, Drag::Move { .. })
                 && self.objects_docker_rect.is_some_and(|r| r.contains(p)))
+            // The Color Styles docker the same: objects held there to
+            // become styles left the view scrolling away (#6022).
+            || (matches!(self.drag, Drag::Move { .. })
+                && self.color_styles_rect.is_some_and(|r| r.contains(p)))
     }
 
     /// The modifier keys as the Pick tool reads them. With the Windows
@@ -2791,6 +2795,14 @@ impl App {
                 // a click sampled or applied nothing (#2897).
                 if response.clicked() || response.drag_stopped_by(PointerButton::Primary) {
                     let attrs = self.tool == Tool::AttributesEyedropper;
+                    // Options > Edit: from the object clicked straight
+                    // onto the selection (#5666).
+                    if !attrs
+                        && !mods.ctrl
+                        && self.eyedropper_to_selection_click(p, mods.shift, mods.alt)
+                    {
+                        return;
+                    }
                     let sampling = !self.eyedropper_apply || mods.ctrl;
                     // Alt+click reads the picture under the shapes drawn
                     // over it, as when tracing a photo by hand (#4083).
@@ -3526,9 +3538,13 @@ impl App {
                 }
                 if let Some(s) = self.doc().find_shape(id).cloned() {
                     if matches!(s.kind, ShapeKind::Text { .. }) {
-                        // Straight into editing that text, caret at the end.
+                        // Straight into editing that text, the caret where
+                        // the double click was (#5884); it went to the end.
                         self.select(vec![id]);
                         self.edit_selected_text();
+                        if let Some(idx) = self.text_hit_char(p) {
+                            self.text_set_caret_at(idx, false);
+                        }
                     } else {
                         self.select(vec![id]);
                         self.set_tool(Tool::Shape);
@@ -3981,6 +3997,15 @@ impl App {
             }
             return;
         }
+        // A third click selects the paragraph, a fourth all the text
+        // (#5884): they only put the caret down, and the word the double
+        // click selected went away.
+        if response.triple_clicked_by(PointerButton::Primary) && on_edited {
+            if let Some(idx) = self.text_hit_char(p) {
+                self.text_select_paragraph_at(idx);
+            }
+            return;
+        }
         if response.clicked_by(PointerButton::Primary) {
             if on_edited {
                 if let Some(idx) = self.text_hit_char(p) {
@@ -4014,13 +4039,14 @@ impl App {
         if hit.is_some_and(|id| self.edit_text_inside(id, p)) {
             return true;
         }
+        // In focus mode the hit is the group's own text (#6102: looked
+        // for on the layer only, it was not found and a click on its
+        // letters started a new frame over it).
         match hit {
             Some(id)
                 if matches!(
-                    self.doc()
-                        .shape(id)
-                        .map(|(_, s)| matches!(s.kind, ShapeKind::Text { .. })),
-                    Ok(true)
+                    self.doc().find_shape(id).map(|s| &s.kind),
+                    Some(ShapeKind::Text { .. })
                 ) =>
             {
                 if self.text_edit.as_ref().is_some_and(|t| t.shape != id) {
@@ -7157,6 +7183,22 @@ impl App {
                     self.distribute(d);
                     return;
                 }
+            }
+        }
+        // Options > Edit: X, Shift+X and D for the fill and outline
+        // (#5666), before the tools those keys pick.
+        if self.settings.fill_outline_keys {
+            if first_pressed(Key::X, Modifiers::NONE) {
+                self.toggle_color_target();
+                return;
+            }
+            if first_pressed(Key::X, Modifiers::SHIFT) {
+                self.swap_colors();
+                return;
+            }
+            if first_pressed(Key::D, Modifiers::NONE) {
+                self.default_fill_outline();
+                return;
             }
         }
         // Tool shortcuts: user overrides from Options, then the defaults.

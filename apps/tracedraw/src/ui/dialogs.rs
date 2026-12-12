@@ -248,6 +248,45 @@ impl Default for ExportState {
     }
 }
 
+impl ExportState {
+    pub(crate) fn set_selection_only(&mut self, selected: bool) {
+        self.selection_only = selected;
+        if selected {
+            self.all_objects = false;
+        }
+    }
+
+    fn set_all_objects(&mut self, all: bool) {
+        self.all_objects = all;
+        if all {
+            self.selection_only = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod export_scope_tests {
+    use super::ExportState;
+
+    #[test]
+    fn changing_the_export_scope_clears_the_other_choice() {
+        let mut st = ExportState::default();
+        st.set_selection_only(true);
+        st.set_all_objects(true);
+        assert!(!st.selection_only && st.all_objects);
+
+        st.set_selection_only(true);
+        assert!(st.selection_only && !st.all_objects);
+
+        st.set_selection_only(false);
+        assert!(!st.selection_only && !st.all_objects);
+
+        st.set_all_objects(true);
+        st.set_all_objects(false);
+        assert!(!st.selection_only && !st.all_objects);
+    }
+}
+
 /// The colour modes of a JPEG or TIFF export (#1763): RGB as drawn on
 /// screen, CMYK inks for print, or one channel of grey.
 pub const EXPORT_COLOR_MODES: [ExportColorMode; 5] = [
@@ -1014,6 +1053,24 @@ impl PrintState {
         } else {
             s
         })
+    }
+
+    /// The paper chosen in the printer's own settings (Properties) as the
+    /// sheet, when that printer is the one printed to: the Custom sheet of
+    /// its size, turned as chosen there (#5812).
+    pub fn take_printer_paper(&mut self, paper: &crate::printers::ChosenPaper) {
+        let ours = self.destination == 0 && self.printer.as_deref() == Some(paper.printer.as_str());
+        let (w, h) = (paper.size.width, paper.size.height);
+        if !ours || !(w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0) {
+            return;
+        }
+        self.sheet = CUSTOM_SHEET;
+        self.custom_sheet = Size::new(w.min(h), w.max(h));
+        match paper.landscape {
+            Some(true) => self.orientation = 2,
+            Some(false) => self.orientation = 1,
+            None => {}
+        }
     }
 
     /// The tiles' paper with Tile on: the Sheet field's size, or A4 when
@@ -6674,11 +6731,18 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         .rich_tip(crate::ui::tips::keyed("dialog.wmf_solid_dashes"));
                 }
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut st.selection_only, tr("dialog.selected_only"))
+                    let mut selected = st.selection_only;
+                    if ui
+                        .checkbox(&mut selected, tr("dialog.selected_only"))
                         .rich_tip(crate::ui::tips::pair(
                             "dialog.selected_only",
                             "dialog.export_selected_desc",
-                        ));
+                        ))
+                        .changed()
+                    {
+                        st.set_selection_only(selected);
+                        ui.ctx().request_repaint();
+                    }
                     // Selected only from the start of every export with
                     // objects selected (#3208).
                     let mut always = app.settings.formats.export_selected_only;
@@ -6692,19 +6756,27 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     {
                         app.settings.formats.export_selected_only = always;
                         if always {
-                            st.selection_only = true;
+                            st.set_selection_only(true);
+                            ui.ctx().request_repaint();
                         }
                         app.settings.save();
                     }
                 });
                 if app.settings.export_all_objects_choice {
-                    ui.checkbox(&mut st.all_objects, tr("dialog.export_all_objects"))
+                    let mut all = st.all_objects;
+                    if ui
+                        .checkbox(&mut all, tr("dialog.export_all_objects"))
                         .rich_tip(crate::ui::tips::pair(
                             "dialog.export_all_objects",
                             "dialog.export_all_objects_tip",
-                        ));
+                        ))
+                        .changed()
+                    {
+                        st.set_all_objects(all);
+                        ui.ctx().request_repaint();
+                    }
                 } else {
-                    st.all_objects = false;
+                    st.set_all_objects(false);
                 }
                 if !st.selection_only && !st.all_objects {
                     export_range_fields(app, ui, st);
@@ -7094,6 +7166,9 @@ pub(crate) fn delete_page_range(from: usize, to: usize, through: bool, n: usize)
 /// A layout preset saved, deleted, written to or read from a file in
 /// the layout fields is done here (#1796).
 pub(crate) fn take_saved_sheet(app: &mut App, st: &mut PrintState) {
+    if let Some(paper) = crate::printers::take_chosen_paper() {
+        st.take_printer_paper(&paper);
+    }
     if let Some((name, size)) = st.sheet_to_save.take() {
         let list = &mut app.settings.printing.sheet_presets;
         list.retain(|(n, _)| *n != name);
@@ -13964,5 +14039,51 @@ mod edit_text_tests {
         };
         // The marks are drawn, never typed into the text.
         assert_eq!(text, "One two\tthree");
+    }
+}
+
+#[cfg(test)]
+mod printer_paper_tests {
+    use super::*;
+    use crate::printers::ChosenPaper;
+
+    /// The paper chosen in the printer's Properties becomes the sheet of
+    /// the print and its preview, for that printer only (#5812).
+    #[test]
+    fn the_printers_chosen_paper_becomes_the_sheet() {
+        let roll = ChosenPaper {
+            printer: "Plotter".into(),
+            size: Size::new(1067.0, 3000.0),
+            landscape: Some(false),
+        };
+        let mut other = PrintState {
+            printer: Some("Office".into()),
+            ..Default::default()
+        };
+        let before = (other.sheet, other.custom_sheet, other.orientation);
+        other.take_printer_paper(&roll);
+        assert_eq!((other.sheet, other.custom_sheet, other.orientation), before);
+
+        let mut st = PrintState {
+            printer: Some("Plotter".into()),
+            orientation: 2,
+            ..Default::default()
+        };
+        st.take_printer_paper(&roll);
+        assert_eq!(st.sheet, CUSTOM_SHEET);
+        assert_eq!(st.orientation, 1);
+        assert_eq!(
+            st.sheet_size_for(Size::new(210.0, 297.0)),
+            Some(Size::new(1067.0, 3000.0))
+        );
+
+        st.take_printer_paper(&ChosenPaper {
+            landscape: Some(true),
+            ..roll
+        });
+        assert_eq!(
+            st.sheet_size_for(Size::new(210.0, 297.0)),
+            Some(Size::new(3000.0, 1067.0))
+        );
     }
 }

@@ -377,6 +377,35 @@ fn properties_command_with(
     ("xdg-open".into(), vec![url])
 }
 
+/// The paper chosen in a printer's own settings window (Properties in the
+/// Print dialog), for the dialog and Print Preview to take as the sheet
+/// (#5812: a roll printer's 1067 x 3000 mm form chosen there left the
+/// preview on the sheet it showed before).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChosenPaper {
+    pub printer: String,
+    /// Width and height, mm, upright (the shorter side first is not
+    /// required).
+    pub size: tracedraw_core::geometry::Size,
+    /// The orientation chosen there, when the driver gave one.
+    pub landscape: Option<bool>,
+}
+
+static CHOSEN_PAPER: std::sync::Mutex<Option<ChosenPaper>> = std::sync::Mutex::new(None);
+
+/// Keep `paper` for the Print dialog to take ([`take_chosen_paper`]).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn set_chosen_paper(paper: ChosenPaper) {
+    if let Ok(mut slot) = CHOSEN_PAPER.lock() {
+        *slot = Some(paper);
+    }
+}
+
+/// The paper chosen in a printer's settings window since the last call.
+pub fn take_chosen_paper() -> Option<ChosenPaper> {
+    CHOSEN_PAPER.lock().ok()?.take()
+}
+
 /// Open `printer`'s settings ([`properties_command`]); Err says why not.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_properties(printer: &str) -> Result<(), String> {

@@ -2337,8 +2337,11 @@ pub fn calligraphic_band_capped(
     let ang = nib_angle_deg.to_radians();
     let e1 = [ang.cos(), ang.sin()];
     let e2 = [-ang.sin(), ang.cos()];
-    // Polylines of every subpath, closed ones with the first point repeated.
-    let lines = polylines(path, 0.05);
+    // Polylines of every subpath, closed ones with the first point
+    // repeated: within 0.05 mm, finer on a small path. A ring 10 mm
+    // across came out a polygon of two dozen sides when zoomed in
+    // (#6057).
+    let lines = polylines(path, band_tolerance(path));
     let ellipse = |c: Point| -> Vec<[f64; 2]> {
         (0..48)
             .map(|i| {
@@ -2420,6 +2423,19 @@ pub fn calligraphic_band_capped(
     }
     let empty: Vec<Vec<[f64; 2]>> = Vec::new();
     from_shapes(polys.overlay(&empty, OverlayRule::Subject, IFill::NonZero))
+}
+
+/// How closely [`calligraphic_band`] follows `path`: 0.05 mm, or one
+/// five-thousandth of the path's size when that is finer (down to
+/// 0.0005 mm).
+fn band_tolerance(path: &BezPath) -> f64 {
+    use kurbo::Shape as _;
+    let b = path.bounding_box();
+    let size = b.width().max(b.height());
+    if !size.is_finite() {
+        return 0.05;
+    }
+    (size / 5000.0).clamp(0.0005, 0.05)
 }
 
 /// The polylines of every subpath (flattened to `tol`), closed ones with
@@ -3015,6 +3031,40 @@ pub fn variable_band_joined(
             match join {
                 crate::style::LineJoin::Miter if half > 1e-9 && ml > 1e-12 => {
                     let ratio = 1.0 / half;
+                    // Where the reach changes towards the corner the outer
+                    // edges run slanted: the point is where the two edges,
+                    // run on, meet. Along the halfway normal it stood off
+                    // them and each edge bent at the corner (#5065).
+                    let side = |s: f64| {
+                        // Round the seam of a closed subpath.
+                        let span = run - run_start;
+                        let s = if *closed && s > run {
+                            s - span
+                        } else if *closed && s < run_start {
+                            s + span
+                        } else {
+                            s.clamp(run_start, run)
+                        };
+                        let (l, r) = reach(s);
+                        if sign < 0.0 {
+                            r
+                        } else {
+                            l
+                        }
+                    };
+                    let h = (step / 8.0).max(1e-6);
+                    let slopes = ((len - side(sc - h)) / h, (side(sc + h) - len) / h);
+                    match slanted_mitre(c, a, b, sign, len, slopes, miter_ratio) {
+                        Some(Some(tip)) => {
+                            polys.push(vec![[c.x, c.y], from, tip, to]);
+                            continue;
+                        }
+                        Some(None) => {
+                            polys.push(vec![[c.x, c.y], from, to]);
+                            continue;
+                        }
+                        None => {}
+                    }
                     if ratio <= miter_ratio {
                         let k = sign * len * ratio / ml;
                         let tip = [c.x + mid[0] * k, c.y + mid[1] * k];
@@ -3135,6 +3185,37 @@ pub fn variable_band_joined(
         });
     }
     from_shapes(shapes)
+}
+
+/// The point of a mitred corner at `c` between the segments of left
+/// normals `a` and `b`, on the side `sign` (1 left, -1 right) that the
+/// band reaches `len` out to at the corner, its reach changing by
+/// `slopes` (per unit of length, before the corner and after it): where
+/// the two outer edges, run on past their ends at the corner, meet.
+/// `Some(None)` when that lies past `miter_ratio` times the reach (a
+/// bevel), `None` when the edges do not meet ahead of their ends.
+fn slanted_mitre(
+    c: Point,
+    a: [f64; 2],
+    b: [f64; 2],
+    sign: f64,
+    len: f64,
+    slopes: (f64, f64),
+    miter_ratio: f64,
+) -> Option<Option<[f64; 2]>> {
+    if !(slopes.0.is_finite() && slopes.1.is_finite()) {
+        return None;
+    }
+    // A left normal [-dy, dx] belongs to the direction [ny, -nx].
+    let (ta, tb) = ([a[1], -a[0]], [b[1], -b[0]]);
+    let from = Point::new(c.x + sign * a[0] * len, c.y + sign * a[1] * len);
+    let to = Point::new(c.x + sign * b[0] * len, c.y + sign * b[1] * len);
+    let ea = [ta[0] + sign * a[0] * slopes.0, ta[1] + sign * a[1] * slopes.0];
+    let eb = [-(tb[0] + sign * b[0] * slopes.1), -(tb[1] + sign * b[1] * slopes.1)];
+    let (t, _) = rays_meet(from, ea, to, eb)?;
+    let tip = [from.x + ea[0] * t, from.y + ea[1] * t];
+    let far = (tip[0] - c.x).hypot(tip[1] - c.y);
+    Some((far <= miter_ratio * len).then_some(tip))
 }
 
 /// Where the rays from `p` along `dp` and from `q` along `dq` meet: how
@@ -3335,6 +3416,12 @@ fn band_key(path: &BezPath, stroke: &crate::style::Stroke, scale: f64) -> u64 {
     h.finish()
 }
 
+/// How finely a variable outline's path is flattened for drawing, mm.
+const VARIABLE_BAND_TOL: f64 = 0.005;
+
+/// The most elements a path flattened at [`VARIABLE_BAND_TOL`] has.
+const VARIABLE_BAND_FINE_UP_TO: usize = 2_000;
+
 /// [`outline_band`], worked out.
 fn outline_band_uncached(
     path: &BezPath,
@@ -3352,11 +3439,20 @@ fn outline_band_uncached(
                 right: n.right * scale,
             })
             .collect();
+        // Flattened finely: at 0.05 mm the edge round a tight curve
+        // showed as straight pieces a millimetre or two long when zoomed
+        // in (#5065, an ellipse at 2000 %). A path of very many pieces
+        // keeps the coarser flattening, which costs a third as many.
+        let tol = if path.elements().len() <= VARIABLE_BAND_FINE_UP_TO {
+            VARIABLE_BAND_TOL
+        } else {
+            0.05
+        };
         return Some(variable_band_joined(
             path,
             stroke.width * scale,
             &nodes,
-            0.05,
+            tol,
             stroke.cap,
             stroke.join,
             stroke.miter_ratio(),
@@ -5059,6 +5155,30 @@ mod tests {
         assert!(!band.contains(Point::new(-4.40, 10.0)));
     }
 
+    /// #5065 once more: a mitred corner on a width node whose reach falls
+    /// away along both sides comes to the point where the two slanted
+    /// outer edges meet; it stood along the halfway normal, off both
+    /// edges, so each edge bent at the corner.
+    #[test]
+    fn a_mitred_corner_meets_the_slanted_edges() {
+        use crate::style::{LineCap, LineJoin, WidthNode};
+        let mut r = BezPath::new();
+        r.move_to((0.0, 0.0));
+        r.line_to((40.0, 0.0));
+        r.line_to((40.0, 20.0));
+        r.line_to((0.0, 20.0));
+        r.close_path();
+        let nodes = [WidthNode::symmetric(0.0, 10.0)];
+        let band = variable_band_joined(&r, 2.0, &nodes, 0.005, LineCap::Butt, LineJoin::Miter, 4.0);
+        // The bottom edge, y = -5 + x / 15, run on to the left side's
+        // edge, x = -5 + y / 15: they meet at -5.357 on both axes.
+        assert!(band.contains(Point::new(-5.3, -5.3)));
+        assert!(!band.contains(Point::new(-5.42, -5.42)));
+        // On the bottom edge run on past the corner (-5.133 at x = -2).
+        assert!(band.contains(Point::new(-2.0, -5.1)));
+        assert!(!band.contains(Point::new(-2.0, -5.17)));
+    }
+
     /// #5065: width nodes partway along the sides of a rectangle, the
     /// stretches between them running past a corner (one across the
     /// shape's closing point): the reach changes evenly along the sides,
@@ -5720,6 +5840,35 @@ mod tests {
         ring.close_path();
         let closed = calligraphic_band_capped(&ring, 2.0, 0.5, 0.0, LineCap::Butt).bounding_box();
         assert!((closed.x0 + 1.0).abs() < 0.01, "{closed:?}");
+    }
+
+    /// #6057: a calligraphic outline round a small circle (10 mm across)
+    /// is round when zoomed in: its outer edge keeps within a few
+    /// thousandths of a millimetre of the circle it follows, where it was
+    /// a polygon of about two dozen sides, sagging 0.05 mm between them.
+    #[test]
+    fn calligraphic_band_round_a_small_circle_stays_round() {
+        use super::calligraphic_band;
+        use crate::geometry::{Circle, PathEl, Point, Shape as _};
+        let ring = Circle::new(Point::new(0.0, 0.0), 4.0).to_path(1e-6);
+        // Nearly round nib, 1.7 mm: the outer edge at about 4.85 mm.
+        let band = calligraphic_band(&ring, 1.7, 0.99, 0.0);
+        let mut corners = Vec::new();
+        for el in band.elements() {
+            match *el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => corners.push(p),
+                _ => {}
+            }
+        }
+        let outer: Vec<Point> = corners.iter().copied().filter(|p| p.to_vec2().hypot() > 4.5).collect();
+        assert!(outer.len() > 40, "{}", outer.len());
+        let least = outer
+            .iter()
+            .zip(outer.iter().skip(1))
+            .filter(|(p, q)| (**p - **q).hypot() < 3.0)
+            .map(|(p, q)| p.midpoint(*q).to_vec2().hypot())
+            .fold(f64::MAX, f64::min);
+        assert!(least > 4.835, "an edge sags to {least}");
     }
 
     #[test]

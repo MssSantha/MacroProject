@@ -758,6 +758,10 @@ pub struct Settings {
     /// draws less, for slower graphics).
     #[serde(default = "default_true")]
     pub ui_shadows: bool,
+    /// The thank-you for the stars on GitHub was shown once
+    /// (`ui::stars_show`).
+    #[serde(default)]
+    pub stars_milestone_shown: bool,
     /// Customization > Appearance: open menus let the window show
     /// through, at `menu_opacity` (off by default).
     #[serde(default)]
@@ -859,8 +863,9 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub transform_outline_over_objects: bool,
     /// Options > Display: a selected clip frame shows the dashed outlines
-    /// of what it holds, past its edge too (#3804). Off hides them.
-    #[serde(default = "default_true")]
+    /// of what it holds, past its edge too (#3804). Off at first: only
+    /// what the frame shows is seen (#5656).
+    #[serde(default)]
     pub clip_contents_outline: bool,
     /// Options > Display: Wireframe draws each layer's objects in the
     /// colour given to the layer in Layer Properties (#5799). Off at
@@ -894,6 +899,16 @@ pub struct Settings {
     /// square, for tracing low-resolution artwork; exports keep smoothing.
     #[serde(default = "default_true")]
     pub smooth_bitmaps: bool,
+    /// Options > Display: exports and other final renders resample a
+    /// picture drawn smaller than its pixels with a Lanczos filter and
+    /// smooth an enlarged one bicubically (#5924). Off at first.
+    #[serde(default)]
+    pub fine_resampling: bool,
+    /// Options > Display: raster exports drawn this many times larger
+    /// each way and reduced back, so shapes that meet edge to edge leave
+    /// no seam (#5925): 1 (off, the default), 2 or 4.
+    #[serde(default = "default_one_u8")]
+    pub export_supersample: u8,
     /// Edit Symbol on a placed instance (a double-click on it) edits its
     /// objects where it stands, the rest of the drawing shown and every
     /// other instance following each change, with a box around the one
@@ -1423,6 +1438,15 @@ pub struct Settings {
     /// percent (15 by default); see [`Settings::wheel_zoom_factor`].
     #[serde(default = "default_wheel_zoom_step")]
     pub wheel_zoom_step: f32,
+    /// Options > Tools > Zoom/Pan: Zoom In and Zoom Out (Ctrl++ and
+    /// Ctrl+-) change the zoom by [`Settings::key_zoom_step`] percent
+    /// each time instead of going to the next level of the list (#5886).
+    /// Off at first.
+    #[serde(default)]
+    pub key_zoom_fixed: bool,
+    /// The step of [`Settings::key_zoom_fixed`], percent (25 at first).
+    #[serde(default = "default_key_zoom_step")]
+    pub key_zoom_step: f32,
     /// Options > Tools > Zoom/Pan: a right click with the Pan tool zooms
     /// out (off, the default: it opens the context menu).
     #[serde(default)]
@@ -1711,6 +1735,20 @@ pub struct Settings {
     /// first.
     #[serde(default)]
     pub eyedropper_through_transparency: bool,
+    /// Options > Edit: with objects selected, a plain click of the Color
+    /// Eyedropper gives them the fill and outline of the object clicked;
+    /// Shift+click gives them the colour clicked on, as their fill or
+    /// outline, whichever is chosen (X with the keys below), and Alt the
+    /// other one (#5666). Off at first: the eyedropper as it was.
+    #[serde(default)]
+    pub eyedropper_to_selection: bool,
+    /// Options > Edit: X chooses the fill or the outline for the
+    /// eyedropper's Shift+click, Shift+X swaps the fill and outline
+    /// colours of the selection and D gives it the default fill and
+    /// outline (#5666), in place of the Eraser and Graph Paper keys. Off at
+    /// first: the keys as they were.
+    #[serde(default)]
+    pub fill_outline_keys: bool,
     /// Options > Edit: a new object takes the fill and outline of the
     /// object selected last instead of the default ones (#5665). Off at
     /// first.
@@ -1940,7 +1978,7 @@ fn default_desktop() -> [u8; 3] {
 }
 
 /// How many one-time upgrades `Settings::upgrade` knows.
-const UPGRADES: u32 = 11;
+const UPGRADES: u32 = 13;
 
 fn default_outline_units() -> String {
     "pt".into()
@@ -1979,8 +2017,19 @@ fn default_screen_ppi() -> f32 {
 /// The zoom of one wheel notch, percent: 15 % (a factor of 1.15).
 pub const DEFAULT_WHEEL_ZOOM_STEP: f32 = 15.0;
 
+fn default_one_u8() -> u8 {
+    1
+}
+
 fn default_wheel_zoom_step() -> f32 {
     DEFAULT_WHEEL_ZOOM_STEP
+}
+
+/// The step of Zoom In and Zoom Out when they go by a fixed percent: 25.
+pub const DEFAULT_KEY_ZOOM_STEP: f32 = 25.0;
+
+fn default_key_zoom_step() -> f32 {
+    DEFAULT_KEY_ZOOM_STEP
 }
 
 impl Settings {
@@ -2017,6 +2066,22 @@ impl Settings {
             DEFAULT_WHEEL_ZOOM_STEP
         };
         1.0 + step / 100.0
+    }
+
+    /// The factor Zoom In multiplies the zoom by (and Zoom Out divides
+    /// it by) when they go by a fixed step (#5886): 1 plus the step, kept
+    /// between 1 and 100 percent (the default for a value that is not a
+    /// number). `None` with the option off: the list of levels.
+    pub fn key_zoom_factor(&self) -> Option<f32> {
+        if !self.key_zoom_fixed {
+            return None;
+        }
+        let step = if self.key_zoom_step.is_finite() {
+            self.key_zoom_step.clamp(1.0, 100.0)
+        } else {
+            DEFAULT_KEY_ZOOM_STEP
+        };
+        Some(1.0 + step / 100.0)
     }
 }
 
@@ -2469,6 +2534,9 @@ pub struct PalettePrefs {
     /// its fill colour and a right click its outline colour (#5881),
     /// instead of colouring the selection. Off at first.
     pub area_fill_colors: bool,
+    /// A click on a swatch with Alt held sets the outline colour, as a
+    /// right click does (#5906). Off at first.
+    pub alt_click_outline: bool,
     /// The "No Color" well at the start of the palette.
     pub show_no_color: bool,
     /// The document palette row under the default palette.
@@ -2705,6 +2773,7 @@ impl Default for PalettePrefs {
             auto_update_document: true,
             right_click_outline: true,
             area_fill_colors: false,
+            alt_click_outline: false,
             show_no_color: true,
             show_document: true,
             show_palette: true,
@@ -2898,6 +2967,11 @@ pub struct SnapPrefs {
     /// Options > Alignment Guides and Options > Dynamic Guides.
     pub align: crate::live_guides::AlignOptions,
     pub dynamic: crate::live_guides::DynamicOptions,
+    /// Options > Snapping: the copies a symmetry draws are snapped to as
+    /// objects too, their nodes, midpoints, edges and centres, so an
+    /// object can meet its own mirror image or another's (#5901). Off at
+    /// first: only the objects themselves.
+    pub symmetry_copies: bool,
 }
 
 impl Default for SnapPrefs {
@@ -2919,6 +2993,7 @@ impl Default for SnapPrefs {
             off: s.off,
             align: Default::default(),
             dynamic: Default::default(),
+            symmetry_copies: false,
         }
     }
 }
@@ -3243,6 +3318,11 @@ pub struct PanelPrefs {
     /// on the next start (#5182).
     pub color_lock: bool,
     pub color_live: bool,
+    /// The Color docker's wheel viewer and harmonies row, and the rule of
+    /// the harmonies (#5664); off at first.
+    pub color_wheel: bool,
+    pub color_harmonies: bool,
+    pub color_harmony: crate::palette_gen::Rule,
     /// Align and Distribute: the target (`AlignTo::id`), Use Outline and
     /// where Distribute spreads (`DistributeTo::id`).
     pub align_to: String,
@@ -3266,6 +3346,9 @@ impl Default for PanelPrefs {
             color_views: [true, true, false],
             color_lock: false,
             color_live: true,
+            color_wheel: false,
+            color_harmonies: false,
+            color_harmony: crate::palette_gen::Rule::Complementary,
             align_to: "active".into(),
             align_use_outline: false,
             distribute_to: "selection".into(),
@@ -3591,13 +3674,15 @@ impl Default for Settings {
             node_tracking: false,
             live_transform_preview: false,
             transform_outline_over_objects: true,
-            clip_contents_outline: true,
+            clip_contents_outline: false,
             wire_layer_colors: false,
             guides_grouped: false,
             progress_every_file: false,
             close_quit_keys: false,
             size_by_measure: false,
             smooth_bitmaps: true,
+            fine_resampling: false,
+            export_supersample: 1,
             symbols_in_place: false,
             clip_frame_outline: false,
             auto_pan: true,
@@ -3711,6 +3796,8 @@ impl Default for Settings {
             benchmarks: Vec::new(),
             benchmark_resume: None,
             wheel_zoom_step: default_wheel_zoom_step(),
+            key_zoom_fixed: false,
+            key_zoom_step: default_key_zoom_step(),
             pan_right_click_out: false,
             pan_inertia: false,
             palette: PalettePrefs::default(),
@@ -3769,6 +3856,7 @@ impl Default for Settings {
             single_instance: false,
             center_dialogs: true,
             ui_shadows: true,
+            stars_milestone_shown: false,
             translucent_menus: false,
             menu_opacity: default_menu_opacity(),
             colored_icons: false,
@@ -3848,6 +3936,8 @@ impl Default for Settings {
             eyedropper_sample_after_apply: false,
             eyedropper_outline_click: false,
             eyedropper_through_transparency: false,
+            eyedropper_to_selection: false,
+            fill_outline_keys: false,
             new_objects_take_last_style: false,
             enter_opens_tool_options: false,
             text_key_edits_selected_text: false,
@@ -3992,7 +4082,9 @@ impl Settings {
     ///    As shows TraceDraw's Save Drawing dialog, with the type and the
     ///    version, again (#3811); 10. the PDF/X output condition left at
     ///    "FOGRA39", the old default, follows the drawing's CMYK profile
-    ///    (#3829).
+    ///    (#3829); 11. the same view on every page; 12. Shift, not
+    ///    Ctrl, keeps lines being drawn to the constrain angle; 13. a
+    ///    clip frame's contents show no dashed outlines.
     pub fn upgrade(mut self) -> Settings {
         self.autocorrect.upgrade();
         self.quick_export_folders
@@ -4079,6 +4171,21 @@ impl Settings {
         // switched off afterwards it stays off.
         if self.upgrades < 11 {
             self.same_view_on_every_page = true;
+        }
+        // Shift keeps a line being drawn to steps of the constrain angle,
+        // and so straight; Ctrl is for a line already drawn (its nodes
+        // and segments). Ctrl was the drawing key at first (#5655). Once;
+        // Ctrl or Alt chosen afterwards in Options > Tools stays.
+        if self.upgrades < 12
+            && self.curves.constrain_key == crate::prefs::ConstrainKey::Ctrl
+        {
+            self.curves.constrain_key = crate::prefs::ConstrainKey::Shift;
+        }
+        // A selected clip frame showed the dashed outlines of what it
+        // holds by default, past its edge too (#3804); they are hidden at
+        // first now (#5656). Off once; turned on afterwards they stay.
+        if self.upgrades < 13 {
+            self.clip_contents_outline = false;
         }
         self.upgrades = self.upgrades.max(UPGRADES);
         self.migrate_ai();
@@ -5011,6 +5118,13 @@ mod tests {
         assert_eq!(odd.wheel_zoom_factor(), 2.0);
         odd.wheel_zoom_step = f32::NAN;
         assert!((odd.wheel_zoom_factor() - 1.15).abs() < 1e-6);
+        // Zoom In and Out by the list of levels, unless asked (#5886).
+        assert!(!partial.key_zoom_fixed);
+        assert_eq!(partial.key_zoom_factor(), None);
+        odd.key_zoom_fixed = true;
+        assert_eq!(odd.key_zoom_factor(), Some(1.25));
+        odd.key_zoom_step = 0.0;
+        assert!((odd.key_zoom_factor().unwrap_or(0.0) - 1.01).abs() < 1e-6);
         assert!(!partial.pan_right_click_out);
         assert!(!partial.pan_inertia, "pan inertia is off at first (#831)");
         assert!(partial.snap.guides);
@@ -5114,6 +5228,21 @@ mod tests {
         assert!(!app.snap.objects);
         app.apply_settings(on);
         assert!(app.snap.objects);
+    }
+
+    /// Lines being drawn keep to the constrain angle with Shift (#5655):
+    /// new preferences start so, and Ctrl saved by an older version
+    /// becomes Shift once; a key chosen afterwards stays.
+    #[test]
+    fn shift_is_the_key_that_constrains_lines_being_drawn() {
+        use crate::prefs::ConstrainKey;
+        assert_eq!(Settings::default().curves.constrain_key, ConstrainKey::Shift);
+        let old = migrated(r#"{"upgrades": 11, "curves": {"constrain_key": "ctrl"}}"#);
+        assert_eq!(old.curves.constrain_key, ConstrainKey::Shift);
+        let chosen = migrated(r#"{"upgrades": 12, "curves": {"constrain_key": "ctrl"}}"#);
+        assert_eq!(chosen.curves.constrain_key, ConstrainKey::Ctrl);
+        let alt = migrated(r#"{"upgrades": 11, "curves": {"constrain_key": "alt"}}"#);
+        assert_eq!(alt.curves.constrain_key, ConstrainKey::Alt);
     }
 
     fn migrated(json: &str) -> Settings {

@@ -559,10 +559,43 @@ const DROP_SHADOW_RECORD_LEN_NEWER: usize = 111;
 /// edge, as a share of the object's height. In the one file seen, 228
 /// and 0.614 lay the shadow down and to the right of a spiral, about
 /// 0.6 of its height deep, as the program that saved it draws it.
-fn perspective_shadow(turn: f64, reach: f64) -> Option<tracedraw_core::shadow::Perspective> {
+///
+/// `edge` (the u32 at 36 of the record) 3 and 4 hang the shadow from the
+/// object's left and right edges (#5999: the matrices of the shadows'
+/// linked groups keep the left edge of "TRACE" and the right edge of a
+/// row of digits in place and move only the far side): there `turn` is
+/// the direction the far side moves in, degrees counter-clockwise from
+/// the x axis, and `reach` how far it moves along the x axis for the
+/// object's width, signed (-0.987 for the digits, whose far side, the
+/// left edge, comes 0.987 of the width to the left of the right edge,
+/// 3.9 degrees below it: an upright shadow slanting down to the left,
+/// not a mirrored one). The one file with 1 is read as above.
+fn perspective_shadow(
+    turn: f64,
+    reach: f64,
+    edge: u32,
+) -> Option<tracedraw_core::shadow::Perspective> {
     use tracedraw_core::shadow::{Perspective, ShadowEdge};
     if !turn.is_finite() || !reach.is_finite() {
         return None;
+    }
+    if let (3 | 4, angle) = (edge, turn.rem_euclid(360.0)) {
+        let along = angle.to_radians().cos();
+        let stretch = if along.abs() < 0.1 {
+            reach.abs()
+        } else {
+            (reach / along).abs()
+        };
+        return Some(Perspective {
+            edge: if edge == 3 {
+                ShadowEdge::Left
+            } else {
+                ShadowEdge::Right
+            },
+            angle,
+            stretch: stretch.clamp(0.0, 10.0),
+            fade: 0.0,
+        });
     }
     let angle = (90.0 + turn).rem_euclid(360.0);
     let across = angle.to_radians().sin();
@@ -582,7 +615,8 @@ enum CdrShadow {
     Inner(Box<tracedraw_core::live::Effect>),
     /// A record of kind 4 (versions 23 on): an inner shadow when its
     /// group stands before its object, a perspective shadow when it
-    /// follows it (#5506); both read, the place decides.
+    /// follows it (#5506), or a flat drop shadow there when the record's
+    /// edge is 0 (#6067); both read, the place decides.
     InnerOrPerspective(Box<tracedraw_core::live::Effect>, tracedraw_core::document::Shadow),
     /// A record not read (a warning says so).
     Unread,
@@ -3461,6 +3495,21 @@ impl<'a> Ctx<'a> {
                     }
                     continue;
                 }
+                // An extrusion (#5999): its vanishing point, depth and
+                // colour; the faces are not stored, so they are built.
+                Some(0x04) if v >= 16 => {
+                    match self.extrusion_entry(d, tr.pos) {
+                        Some(entry) if chain.extrusion.is_none() => {
+                            chain.extrusion = Some(entry);
+                            chain.after_extrusion = Affine::IDENTITY;
+                        }
+                        Some(_) => self.report.warn("a second extrusion is not applied"),
+                        None => self
+                            .report
+                            .warn("an extrusion could not be read; not applied"),
+                    }
+                    continue;
+                }
                 Some(0x01) if v >= 15 => {
                     if chain.projective.is_some() {
                         self.report
@@ -4991,6 +5040,56 @@ impl<'a> Ctx<'a> {
         Some((steps, settings))
     }
 
+    /// The extrusion entry of a version 16+ `trfd` (type 4, #5999) whose
+    /// body starts at `at` (after the entry type): 6 zero bytes, then a
+    /// record marked 1300 with its length less 8; from the record's
+    /// start, the vanishing point (two i32) at 68, the size of the far
+    /// face in percent of the near one at 80 (u16; 80 in the one file
+    /// seen, whose far faces lie a fifth of the way towards the point)
+    /// and the colour of the faces as a sized colour (byte 1, length 12,
+    /// the colour) at 89, two more colours at 132 and 175 and a flags
+    /// byte at 218: 2 in the file with one colour (#5999), 4 in the one
+    /// whose faces are shaded from the second colour to the third
+    /// (#6067). None when the record is not laid out so.
+    fn extrusion_entry(&mut self, d: &'a [u8], at: usize) -> Option<ExtrudeEntry> {
+        let rec = at.checked_add(6)?;
+        if self.reader_at(d, rec).u32()? != 1300 || self.reader_at(d, rec + 4).u32()? < 98 {
+            return None;
+        }
+        let mut r = self.reader_at(d, rec + 68);
+        let x = f64::from(r.i32()?) * UNIT_MM;
+        let y = f64::from(r.i32()?) * UNIT_MM;
+        let size = self.reader_at(d, rec + 80).u16()?;
+        if !(1..=99).contains(&size) {
+            return None;
+        }
+        let flags = self.reader_at(d, rec + 218).u8().unwrap_or(0);
+        let mut color_at = |at: usize| {
+            let mut r = self.reader_at(d, at);
+            if r.u8()? == 1 && r.u32()? == 12 {
+                self.read_color(&mut r)
+            } else {
+                None
+            }
+        };
+        let color = color_at(rec + 89);
+        // Shaded faces (#6067): the flags after the third colour have 4
+        // where the faces with one colour (#5999) have 2; the shade runs
+        // from the second colour at the object to the third at the far
+        // face.
+        let shade = if flags & 0x06 == 0x04 {
+            color_at(rec + 132).zip(color_at(rec + 175))
+        } else {
+            None
+        };
+        Some(ExtrudeEntry {
+            vanishing: Point::new(x, y),
+            share: f64::from(100 - size) / 100.0,
+            color: if shade.is_some() { None } else { color },
+            shade,
+        })
+    }
+
     /// The drop shadow of a linked group whose own `lgob` holds a `loda`
     /// of object type 23 ([`OBJ_DROP_SHADOW`]): an empty group that
     /// follows the object it shadows (version 15, #3222; later versions
@@ -5075,7 +5174,19 @@ impl<'a> Ctx<'a> {
             // edge for the object's height.
             let turn = f64::from(self.reader_at(rec, 40).i32()?) / 1e6;
             let reach = self.reader_at(rec, 44).f64()?;
-            let perspective = perspective_shadow(turn, reach);
+            let edge = self.reader_at(rec, 36).u32()?;
+            // Edge 0 is a flat drop shadow, cast by the record's offset
+            // (#6067, a version 27 file: 0 at 36 and 40, 1.0 at 44, the
+            // shadow down and to the left as its offset says); read as a
+            // perspective one it stood straight up over its object.
+            let (perspective, cast) = if edge == 0 {
+                (None, offset)
+            } else {
+                (
+                    perspective_shadow(turn, reach, edge),
+                    tracedraw_core::geometry::Vec2::ZERO,
+                )
+            };
             return Some(CdrShadow::InnerOrPerspective(
                 Box::new(tracedraw_core::live::Effect::InnerShadow {
                     offset,
@@ -5086,7 +5197,7 @@ impl<'a> Ctx<'a> {
                     spread: 0.0,
                 }),
                 tracedraw_core::document::Shadow {
-                    offset: tracedraw_core::geometry::Vec2::ZERO,
+                    offset: cast,
                     opacity,
                     blur,
                     color,
@@ -5501,7 +5612,11 @@ impl<'a> Ctx<'a> {
                 // the text's own space, its box mapped onto it there as
                 // the file maps the box of the letters. The matrices
                 // stay the text's transform.
-                None => match text_envelope(&kind, &chain) {
+                None => match text_envelope(&kind, &chain, {
+                    use tracedraw_core::geometry::Shape as _;
+                    let b = Shape::new(id, kind.clone()).local_path().bounding_box();
+                    (b.width() > 1e-9 && b.height() > 1e-9).then_some(b)
+                }) {
                     Some(effect) => live_envelope = Some(effect),
                     None => {
                         if !self.envelope_warned {
@@ -5707,7 +5822,7 @@ impl<'a> Ctx<'a> {
         };
         // The fill's angle is measured from the object's x axis (#1257).
         if let Fill::Fountain(f) = &mut fill {
-            crate::turn_fountain(f, fill_axes.unwrap_or(transform), 1.0);
+            crate::turn_fountain(f, fill_axes.unwrap_or(transform), 1.0, self.v >= 16);
         }
         let mut shape = Shape::new(id, kind);
         if matches!(shape.kind, ShapeKind::Path { .. }) {
@@ -5837,6 +5952,29 @@ impl<'a> Ctx<'a> {
         if let Some(e) = perspective {
             shape.effects.push(e);
         }
+        // An extrusion (#5999): the file keeps no faces (its linked group
+        // is empty), so they are built as TraceDraw's live extrusion
+        // towards the vanishing point, which moves with the object.
+        if let Some(x) = chain.extrusion {
+            let on_page = recenter * self.outer_transform * chain.after_extrusion * x.vanishing;
+            let det = shape.transform.determinant();
+            if det.is_finite() && det.abs() > 1e-12 {
+                shape.effects.push(tracedraw_core::live::Effect::Extrude {
+                    depth: tracedraw_core::geometry::Vec2::ZERO,
+                    vanishing: Some(shape.transform.inverse() * on_page),
+                    amount: x.share,
+                    shade_from: x.shade.map(|s| s.0),
+                    shade_to: x.shade.map(|s| s.1),
+                    light_angle: 135.0,
+                    light_intensity: 0.0,
+                    bevel: 0.0,
+                    kind: Some(tracedraw_core::extrude::ExtrudeKind::SmallBack),
+                    on_object: true,
+                    solid: x.color,
+                    space: Default::default(),
+                });
+            }
+        }
         // The fill runs between the points its object keeps for it
         // (#5587), when they agree with the fill's own angle: the edge
         // pad only says how long the run is, not where it lies.
@@ -5864,10 +6002,18 @@ impl<'a> Ctx<'a> {
                 - b.atan2(a).to_degrees()
                 - fill_angle.unwrap_or(f64::NAN))
             .rem_euclid(360.0);
+            // Points whose run lies away from the object are not its
+            // run (#5942: letters whose outline lies 50 mm from their
+            // own origin held points by that origin, angle agreeing;
+            // placed there, the fill showed one colour all over, while
+            // the angle, edge pad and middle of the fill record give the
+            // colours where the program that saved the file shows them).
+            let near = pb.inflate(pb.width() / 2.0, pb.height() / 2.0);
             let plain = shape.effects.is_empty()
                 && pb.width() > 1e-9
                 && pb.height() > 1e-9
                 && (e - s).hypot() > 1e-9
+                && near.contains(s.midpoint(e))
                 && (!(0.5..=359.5).contains(&turn) || !(0.5..=359.5).contains(&page_turn));
             if let Fill::Fountain(f) = &mut shape.fill {
                 if f.kind == FountainKind::Linear && f.handles.is_none() && plain {
@@ -6598,7 +6744,8 @@ impl<'a> Ctx<'a> {
                 }
                 // Kind 4 in a group after its object: a perspective shadow,
                 // laid on the page from the object's edge (#5506).
-                CdrShadow::InnerOrPerspective(_, sh) if index.is_some_and(|i| i < at) => {
+                CdrShadow::InnerOrPerspective(_, mut sh) if index.is_some_and(|i| i < at) => {
+                    sh.offset = carry(sh.offset);
                     s.shadow = Some(sh);
                 }
                 CdrShadow::Inner(mut effect) | CdrShadow::InnerOrPerspective(mut effect, _) => {
@@ -6625,8 +6772,20 @@ impl<'a> Ctx<'a> {
             // holds the blend, its steps drawn above it.
             let end = out[at - 1].clone();
             let end_id = end.id;
+            // Ends whose outlines run opposite ways round fold flat in
+            // the middle in versions 9 and 13 (#597); later versions pair
+            // the end the other way round instead (#6067, version 27: a
+            // triangle, top point toward the right, into a circle, top
+            // toward the left, rounds evenly; #1192 likewise).
             let map_nodes = match (blend_nodes(&out[at]), blend_nodes(&end)) {
-                (Some(start), Some(end)) => Some(tracedraw_core::live::BlendNodes { start, end }),
+                (Some(start), Some(mut to)) => {
+                    if self.v > 13 && blend_turn(&out[at], start) * blend_turn(&end, to) < 0.0 {
+                        if let Some(back) = blend_nodes_back(&end) {
+                            to = back;
+                        }
+                    }
+                    Some(tracedraw_core::live::BlendNodes { start, end: to })
+                }
                 _ => None,
             };
             // A blend along a path (#5111): its steps follow the curve
@@ -9072,6 +9231,55 @@ fn blend_nodes(s: &Shape) -> Option<[Point; 2]> {
     Some([first, next])
 }
 
+/// [`blend_nodes`] the other way round: the same first node, toward the
+/// node before it (#6067).
+fn blend_nodes_back(s: &Shape) -> Option<[Point; 2]> {
+    let [first, _] = blend_nodes(s)?;
+    let back = match &s.kind {
+        ShapeKind::Rect { rect, .. } => {
+            let far = |a: f64, b: f64| if a.abs() <= b.abs() { b } else { a };
+            Point::new(far(rect.x0, rect.x1), first.y)
+        }
+        ShapeKind::Ellipse { rect, arc: None } => {
+            let far = |a: f64, b: f64| if a.abs() <= b.abs() { b } else { a };
+            Point::new(far(rect.x0, rect.x1), rect.center().y)
+        }
+        _ => {
+            use tracedraw_core::geometry::PathEl;
+            let path = s.local_path();
+            let nodes: Vec<Point> = path
+                .elements()
+                .iter()
+                .filter_map(|el| match el {
+                    PathEl::MoveTo(p)
+                    | PathEl::LineTo(p)
+                    | PathEl::QuadTo(_, p)
+                    | PathEl::CurveTo(_, _, p) => Some(*p),
+                    PathEl::ClosePath => None,
+                })
+                .collect();
+            *nodes.iter().rev().find(|p| (**p - first).hypot() > 1e-6)?
+        }
+    };
+    ((back - first).hypot() > 1e-9).then_some([first, back])
+}
+
+/// Which way round the run `nodes` ([`blend_nodes`]) goes about the
+/// middle of the object's box, on the page: the sign tells clockwise
+/// from counter-clockwise (0 when it cannot).
+fn blend_turn(s: &Shape, nodes: [Point; 2]) -> f64 {
+    use tracedraw_core::geometry::Shape as _;
+    let c = s.local_path().bounding_box().center();
+    let (a, b) = (nodes[0] - c, nodes[1] - c);
+    let [m0, m1, m2, m3, _, _] = s.transform.as_coeffs();
+    let turn = (a.x * b.y - a.y * b.x) * (m0 * m3 - m1 * m2);
+    if turn.is_finite() {
+        turn
+    } else {
+        0.0
+    }
+}
+
 fn bounds_of(pts: &[Point]) -> Option<Rect> {
     let first = pts.first()?;
     let mut r = Rect::new(first.x, first.y, first.x, first.y);
@@ -9295,6 +9503,23 @@ struct TransformChain {
     /// The matrices after the first perspective, one after the other
     /// (the perspectives left out).
     perspective_matrices: Affine,
+    /// An extrusion (version 16+, #5999) and the matrices after it.
+    extrusion: Option<ExtrudeEntry>,
+    after_extrusion: Affine,
+}
+
+/// What an extrusion entry of a version 16+ `trfd` (type 4) holds that is
+/// read (see docs/cdr-format.md, `trfd` transforms): the vanishing point
+/// (file space, millimetres from the page centre, in the space the
+/// matrices before it make), how far the far face lies towards it (0 to
+/// 1) and the colour of the faces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ExtrudeEntry {
+    vanishing: Point,
+    share: f64,
+    color: Option<Color>,
+    /// The colours the faces are shaded from (at the object) and to.
+    shade: Option<(Color, Color)>,
 }
 
 /// The distortion entry of a version 16+ `trfd` (type 0x10) and the
@@ -9334,6 +9559,9 @@ struct Warp {
 impl TransformChain {
     /// `m` after everything so far.
     fn then(&mut self, m: Affine) {
+        if self.extrusion.is_some() {
+            self.after_extrusion = m * self.after_extrusion;
+        }
         if self.projective.is_some() {
             self.after_perspective = m * self.after_perspective;
             self.perspective_matrices = m * self.perspective_matrices;
@@ -9415,7 +9643,21 @@ impl TransformChain {
 /// it into the text's own space. `None` for other objects, several
 /// envelopes, or matrices before it that turn or slant (the box the
 /// file maps would not be the text's own box there).
-fn text_envelope(kind: &ShapeKind, chain: &TransformChain) -> Option<tracedraw_core::live::Effect> {
+///
+/// The file's box is the box of the letters as they were when the
+/// envelope was put on, and is kept when the text is typed over
+/// afterwards (#5999: "TRACE" holds the box of the six letters
+/// "REGARA" it was copied from, at its own origin, and the program that
+/// saved it draws "TRACE" over the left four fifths of the frame). So
+/// when `letters` (the box of the text's letters, its own space) is not
+/// that box, within a tenth of its size, the envelope maps the file's
+/// box (`reference`), the letters where they lie in it; otherwise the
+/// letters' own box, as before.
+fn text_envelope(
+    kind: &ShapeKind,
+    chain: &TransformChain,
+    letters: Option<Rect>,
+) -> Option<tracedraw_core::live::Effect> {
     if !matches!(kind, ShapeKind::Text { frame: None, .. }) || chain.warps.len() != 1 {
         return None;
     }
@@ -9435,11 +9677,28 @@ fn text_envelope(kind: &ShapeKind, chain: &TransformChain) -> Option<tracedraw_c
             .collect(),
         corners: w.frame.corners,
     };
-    Some(tracedraw_core::live::Effect::from_envelope(
+    let mut effect = tracedraw_core::live::Effect::from_envelope(
         &frame,
         false,
         tracedraw_core::envelope::Mapping::Putty,
-    ))
+    );
+    let filed = back.transform_rect_bbox(w.rect);
+    let apart = |a: f64, b: f64, size: f64| (a - b).abs() > 0.1 * size;
+    if let (Some(l), tracedraw_core::live::Effect::Envelope { reference, .. }) =
+        (letters, &mut effect)
+    {
+        let (fw, fh) = (filed.width(), filed.height());
+        if fw > 1e-9
+            && fh > 1e-9
+            && (apart(l.width(), fw, fw)
+                || apart(l.height(), fh, fh)
+                || apart(l.x0, filed.x0, fw)
+                || apart(l.y0, filed.y0, fh))
+        {
+            *reference = Some(filed);
+        }
+    }
+    Some(effect)
 }
 
 /// Whether an object can be bent by an envelope, and then whether its
@@ -11684,6 +11943,16 @@ pub(crate) mod tests {
             panic!("a fountain");
         };
         assert!(f.handles.is_some(), "the run of a stretched, turned object is placed");
+        // #5942: points that agree with the angle but lie far below the
+        // square (its whole height and more) are not its run: the
+        // angle and the edge pad place the fill.
+        let (doc, _) =
+            fountain_square_v13_with(fild(), plain, Some([127_000, -508_000, 127_000, -457_200]));
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        assert!(f.handles.is_none(), "{:?}", f.handles);
+        assert!((f.edge_pad - 0.4).abs() < 1e-9);
     }
 
     /// A fountain fill's angle is measured from its object's own x axis:
@@ -12469,22 +12738,36 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let before = Affine::translate((10.0, 20.0)) * Affine::scale_non_uniform(2.0, 0.5);
-        let e = text_envelope(&text(None), &chain(before)).expect("a live envelope");
+        let e = text_envelope(&text(None), &chain(before), None).expect("a live envelope");
         let got = e.envelope_frame().expect("a frame");
         for (g, f) in got.nodes.iter().zip(&frame.nodes) {
             assert!((before * *g - *f).hypot() < 1e-9, "{g:?} {f:?}");
         }
         assert_eq!(got.corners, frame.corners);
+        // The file's box is (0, 0, 20, 40) in the text's own space. Letters
+        // that fill it map their own box; letters typed over afterwards,
+        // three quarters as wide (#5999), map the file's box, standing
+        // where they lie in it.
+        let reference = |letters: Rect| match text_envelope(&text(None), &chain(before), Some(letters)) {
+            Some(tracedraw_core::live::Effect::Envelope { reference, .. }) => reference,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(reference(Rect::new(0.0, 0.0, 20.0, 40.0)), None);
+        assert_eq!(reference(Rect::new(0.5, -1.0, 21.0, 39.0)), None);
+        let r = reference(Rect::new(0.0, 0.0, 15.0, 40.0)).expect("the file's box");
+        for (g, w) in [r.x0, r.y0, r.x1, r.y1].iter().zip([0.0, 0.0, 20.0, 40.0]) {
+            assert!((g - w).abs() < 1e-9, "{r:?}");
+        }
         // Turned text, paragraph text, a rectangle: not this way.
-        assert!(text_envelope(&text(None), &chain(Affine::rotate(0.3))).is_none());
+        assert!(text_envelope(&text(None), &chain(Affine::rotate(0.3)), None).is_none());
         let para = Some(tracedraw_core::geometry::Size::new(30.0, 10.0));
-        assert!(text_envelope(&text(para), &chain(before)).is_none());
+        assert!(text_envelope(&text(para), &chain(before), None).is_none());
         let rect = ShapeKind::Rect {
             rect: Rect::new(0.0, 0.0, 1.0, 1.0),
             radius: 0.0,
             corners: None,
         };
-        assert!(text_envelope(&rect, &chain(before)).is_none());
+        assert!(text_envelope(&rect, &chain(before), None).is_none());
     }
 
     #[test]
@@ -14789,6 +15072,63 @@ pub(crate) mod tests {
         assert!((p.stretch - 0.9173).abs() < 0.001, "{}", p.stretch);
     }
 
+    /// A kind 4 record after its object whose edge (the u32 at 36) is 0
+    /// is a flat drop shadow cast by its offset (#6067: down and to the
+    /// left in the file, read as a perspective shadow standing straight
+    /// up over the ellipse).
+    #[test]
+    fn a_kind_4_shadow_with_edge_0_is_a_flat_drop_shadow() {
+        let v = 27u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut c = i32s(&[0, -100_000, 200_000, 100_000]);
+        c.extend_from_slice(&u32s(&[0]));
+        let ellipse = list(
+            b"obj ",
+            &[
+                chunk(b"spnd", &u32s(&[7])),
+                chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                chunk(b"trfd", &trfd(v, identity)),
+            ]
+            .concat(),
+        );
+        // The record of the file: offset -176940, -117622, half opaque,
+        // feathering 15, kind 4, edge 0, turn 0, reach 1.0.
+        let mut record = u32s(&[0x898, 111]);
+        record.extend_from_slice(&i32s(&[-176_940, -117_622]));
+        record.extend_from_slice(&u32s(&[125, 15, 4, 0, 15, 0]));
+        record.extend_from_slice(&i32s(&[0]));
+        record.extend_from_slice(&1.0f64.to_le_bytes());
+        record.resize(61, 0);
+        record.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
+        record.resize(107, 0);
+        record.extend_from_slice(&u32s(&[9]));
+        record.resize(119, 0);
+        let args = vec![(3000, record), (100, u32s(&[15]))];
+        let group = list(
+            b"lnkg",
+            &[chunk(b"spnd", &u32s(&[9])), list(b"lgob", &chunk(b"loda", &loda(23, &args)))]
+                .concat(),
+        );
+        let mut lnkt = u32s(&[52, 1, 12, 20, 52, 0x100, 9, 7]);
+        lnkt.resize(52, 0);
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            chunk(b"lnkt", &lnkt),
+            list(b"page", &list(b"layr", &[ellipse, group].concat())),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRU", &body), v);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 1);
+        let s = shapes[0].shadow.as_ref().expect("a drop shadow");
+        assert!(shapes[0].effects.is_empty(), "{:?}", shapes[0].effects);
+        assert!(s.perspective.is_none(), "{:?}", s.perspective);
+        assert!((s.offset.x + 17.694).abs() < 1e-3, "{:?}", s.offset);
+        assert!((s.offset.y + 11.7622).abs() < 1e-3, "{:?}", s.offset);
+        assert!((s.opacity - 0.5).abs() < 1e-9);
+    }
+
     /// A text fitted to a pie follows the pie's whole ellipse from its
     /// top, clockwise, as a whole ellipse's text does (#5502).
     #[test]
@@ -14827,12 +15167,60 @@ pub(crate) mod tests {
     #[test]
     fn perspective_shadow_turn_picks_the_edge() {
         use tracedraw_core::shadow::ShadowEdge;
-        let p = perspective_shadow(30.0, 0.5).unwrap();
+        let p = perspective_shadow(30.0, 0.5, 1).unwrap();
         assert_eq!(p.edge, ShadowEdge::Top);
         assert!((p.angle - 120.0).abs() < 1e-9);
         assert!((p.stretch - 0.5 / 120f64.to_radians().sin()).abs() < 1e-9);
-        assert_eq!(perspective_shadow(180.0, 1.0).unwrap().edge, ShadowEdge::Bottom);
-        assert!(perspective_shadow(f64::NAN, 1.0).is_none());
+        assert_eq!(perspective_shadow(180.0, 1.0, 1).unwrap().edge, ShadowEdge::Bottom);
+        assert!(perspective_shadow(f64::NAN, 1.0, 1).is_none());
+        assert!(perspective_shadow(10.0, f64::INFINITY, 3).is_none());
+    }
+
+    /// Records whose u32 at 36 is 3 or 4 hang the shadow from the left
+    /// or right edge (#5999, a version 27 file): read so, the shadow
+    /// lands where the matrix of the shadow's linked group, which the
+    /// file also keeps, puts it. The digits' record (4, 183.899643
+    /// degrees, -0.98655) is an upright copy slanting down to the left
+    /// from the right edge, not the mirrored copy under the text it was
+    /// read as; the record of "TRACE" (3, 356.789844, 0.95982) slants
+    /// down to the right from its left edge.
+    #[test]
+    fn left_and_right_perspective_shadows_match_their_groups_matrix() {
+        use tracedraw_core::shadow::ShadowEdge;
+        let cases = [
+            (
+                4,
+                183.899643,
+                -0.9865522257696951,
+                [3693579, -452139, 5558965, -246531],
+                [0.9865522, 0.0672502, 0.0, 1.0, 7.4755706, -37.3841552],
+                ShadowEdge::Right,
+            ),
+            (
+                3,
+                356.789844,
+                0.9598213630512396,
+                [2963335, -75214, 6227825, 822719],
+                [0.9598214, -0.0538330, 0.0, 1.0, 11.9062761, 15.9525250],
+                ShadowEdge::Left,
+            ),
+        ];
+        for (edge, turn, reach, b, m, side) in cases {
+            let p = perspective_shadow(turn, reach, edge).expect("a perspective");
+            assert_eq!(p.edge, side);
+            let shadow = tracedraw_core::document::Shadow {
+                perspective: Some(p),
+                ..Default::default()
+            };
+            let b = b.map(|v| f64::from(v) * UNIT_MM);
+            let got = shadow
+                .silhouette_transform(Rect::new(b[0], b[1], b[2], b[3]))
+                .as_coeffs();
+            for (k, (g, w)) in got.iter().zip(m).enumerate() {
+                let tolerance = if k < 4 { 1e-4 } else { 0.02 };
+                assert!((g - w).abs() < tolerance, "{edge}: {got:?} against {m:?}");
+            }
+        }
     }
 
     /// A step count field holding no count a blend can have (0, or a
@@ -15468,6 +15856,43 @@ pub(crate) mod tests {
         assert!((b - Point::new(10.0, 0.0)).hypot() < 1e-9, "{b:?}");
         // A flat rectangle has no way to run.
         assert!(blend_nodes(&rect(-5.0, 0.0, 0.0, 0.0)).is_none());
+    }
+
+    /// The ends of #6067 (version 27): a triangle run from its top point
+    /// toward the right and a circle from its top toward the left go
+    /// opposite ways round; the circle the other way round runs from its
+    /// top toward its right, as the triangle does.
+    #[test]
+    fn a_blend_end_running_the_other_way_is_paired_back() {
+        let triangle = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Polygon {
+                rect: Rect::new(-56.3, 30.7, -15.7, 76.6),
+                points: 3,
+                sharpness: 0.0,
+                complex: None,
+                twist: 0.0,
+                bend: 0.0,
+            },
+        );
+        let circle = Shape::new(
+            tracedraw_core::ShapeId(2),
+            ShapeKind::Ellipse {
+                rect: Rect::new(0.0, -25.8, 24.6, 0.0),
+                arc: None,
+            },
+        );
+        let start = blend_nodes(&triangle).expect("nodes");
+        let end = blend_nodes(&circle).expect("nodes");
+        assert!(blend_turn(&triangle, start) * blend_turn(&circle, end) < 0.0);
+        let back = blend_nodes_back(&circle).expect("nodes");
+        assert_eq!(back[0], end[0]);
+        assert!((back[1] - Point::new(24.6, -12.9)).hypot() < 1e-9, "{back:?}");
+        assert!(blend_turn(&triangle, start) * blend_turn(&circle, back) > 0.0);
+        // Mirrored, the circle runs the triangle's way.
+        let mut flipped = circle.clone();
+        flipped.transform = Affine::new([-1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert!(blend_turn(&triangle, start) * blend_turn(&flipped, end) > 0.0);
     }
 
     /// Version 21 texts fitted to a circle they are not grouped with (as
@@ -20044,6 +20469,113 @@ pub(crate) mod tests {
     /// whose "2.0" is enveloped: the objects' outlines are stored as
     /// drawn before the envelope, and read with the matrices only they
     /// came out straight and out of place.
+    /// An extrusion entry as the version 27 file of #5999 holds one:
+    /// 6 zero bytes, then the record marked 1300 (its length less 8,
+    /// 291): three rows of 16.16 values with 1 on the diagonal, the
+    /// vanishing point at 68, 5080000 at 76, the far face's size in
+    /// percent at 80 and the colour of the faces at 89.
+    fn trfd_extrusion(vanishing: (i32, i32), size: u16, marker: u32, shade: bool) -> Vec<u8> {
+        let mut r = u32s(&[marker, 291]);
+        for row in 0..3 {
+            let mut cells = [0u32; 5];
+            cells[row] = 0x1_0000;
+            r.extend_from_slice(&u32s(&cells));
+        }
+        r.extend_from_slice(&i32s(&[vanishing.0, vanishing.1, 5_080_000]));
+        r.extend_from_slice(&u16s(&[size]));
+        r.extend_from_slice(&[4, 100, 4, 100, 4, 100, 100]);
+        r.push(1);
+        r.extend_from_slice(&u32s(&[12]));
+        r.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
+        r.resize(299, 0);
+        if shade {
+            // As #6067's file: magenta-violet shaded to black, flags 0x85.
+            for (at, model, ink) in [(132, 3, [0x33, 0xcc, 0, 0x33]), (175, 2, [0, 0, 0, 100])] {
+                r[at] = 1;
+                r[at + 1..at + 5].copy_from_slice(&12u32.to_le_bytes());
+                r[at + 5..at + 13].copy_from_slice(&[model, 0, 5, 0, 0, 0, 0, 0]);
+                r[at + 13..at + 17].copy_from_slice(&ink);
+            }
+            r[218] = 0x85;
+        }
+        let mut b = vec![0u8; 6];
+        b.extend_from_slice(&r);
+        trfd_entry(4, &b)
+    }
+
+    /// An extrusion (#5999) is read from its `trfd` entry, whose faces the
+    /// file does not keep: TraceDraw's live extrusion towards the
+    /// vanishing point (in the space the matrices before the entry make,
+    /// taken on through those after it), the far face at 80 % a fifth of
+    /// the way there, the faces in the entry's colour. Before, the entry
+    /// was passed over and the object opened flat.
+    #[test]
+    fn an_extrusion_entry_becomes_a_live_extrusion() {
+        let entry = trfd_v16(&[
+            trfd_matrix([1.0, 0.0, 200_000.0, 0.0, 1.0, 0.0]),
+            trfd_extrusion((500_000, -300_000), 80, 1300, false),
+            trfd_matrix([1.0, 0.0, 100_000.0, 0.0, 1.0, 0.0]),
+        ]);
+        let (doc, rep) = envelope_file(entry, &[], false);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let s = &doc.pages[0].layers[0].shapes[0];
+        let [tracedraw_core::live::Effect::Extrude {
+            vanishing: Some(v),
+            amount,
+            kind,
+            on_object,
+            solid,
+            ..
+        }] = s.effects.as_slice()
+        else {
+            panic!("{:?}", s.effects);
+        };
+        assert!((amount - 0.2).abs() < 1e-9, "{amount}");
+        assert_eq!(*kind, Some(tracedraw_core::extrude::ExtrudeKind::SmallBack));
+        assert!(*on_object);
+        assert_eq!(*solid, Some(Color::cmyk_pct(0.0, 0.0, 0.0, 100.0)));
+        // The page centre (127 mm), the point, then the move after it.
+        let on_page = s.transform * *v;
+        assert!((on_page - Point::new(187.0, 97.0)).hypot() < 1e-6, "{on_page:?}");
+        // The square, moved 30 mm in all, keeps its place; its far face
+        // lies a fifth of the way to the point.
+        let b = s.visual_bounds();
+        assert!((b.x0 - 157.0).abs() < 1e-6 && (b.y1 - 137.0).abs() < 1e-6, "{b:?}");
+        assert!((b.x1 - 171.0).abs() < 1e-6 && (b.y0 - 121.0).abs() < 1e-6, "{b:?}");
+        // A record laid out otherwise is not read, and says so.
+        let entry = trfd_v16(&[trfd_extrusion((0, 0), 80, 1301, false)]);
+        let (doc, rep) = envelope_file(entry, &[], false);
+        assert!(doc.pages[0].layers[0].shapes[0].effects.is_empty());
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("extrusion could not be read")),
+            "{:?}",
+            rep.warnings
+        );
+    }
+
+    /// An extrusion whose faces are shaded (#6067): flags 0x85 after the
+    /// third colour, the faces shaded from the second colour (at the
+    /// object) to the third (black) instead of the first one solid.
+    #[test]
+    fn a_shaded_extrusion_entry_shades_its_faces() {
+        let entry = trfd_v16(&[trfd_extrusion((500_000, -300_000), 80, 1300, true)]);
+        let (doc, rep) = envelope_file(entry, &[], false);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let s = &doc.pages[0].layers[0].shapes[0];
+        let [tracedraw_core::live::Effect::Extrude {
+            solid,
+            shade_from,
+            shade_to,
+            ..
+        }] = s.effects.as_slice()
+        else {
+            panic!("{:?}", s.effects);
+        };
+        assert_eq!(*solid, None);
+        assert_eq!(*shade_from, Some(Color::cmyk_pct(20.0, 80.0, 0.0, 20.0)));
+        assert_eq!(*shade_to, Some(Color::cmyk_pct(0.0, 0.0, 0.0, 100.0)));
+    }
+
     #[test]
     fn version_16_envelopes_bend_objects_between_their_matrices() {
         // Stretched to 20 x 10 mm, bent so the right side rises to 20 mm,

@@ -2114,6 +2114,8 @@ fn ctrl_keeps_lines_to_the_constrain_angle() {
     // Freehand: two clicks make a straight line (ended by hand, as a
     // double-click or Enter would, #2339); with Ctrl a level one.
     let (ctx, mut app, _id) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.set_tool(Tool::Freehand);
     let a = app.view.to_screen(Point::new(100.0, 100.0));
     let b = app.view.to_screen(Point::new(160.0, 104.0));
@@ -6928,6 +6930,45 @@ fn smoother_three_point_curves_pass_through_the_third_point() {
     assert_eq!(line.segments().count(), 1);
 }
 
+/// The usual 3-point curve passes the third point at the share of the way
+/// the square roots of its distances to the ends give, so a third point
+/// near one end draws a round bow with the handles the classic tool gives
+/// (#6032); a centred third point gives the curve it always did.
+#[test]
+fn a_three_point_curve_with_its_third_point_off_centre_stays_round() {
+    let mm = |x: f64, y: f64| Point::new(x * 10.0, y * 10.0);
+    let path = crate::app::three_point_curve(mm(1.0, 1.0), mm(6.0, 1.0), mm(6.0, 2.0), false, false);
+    let seg = cubic(path.segments().next().unwrap());
+    let near = |p: Point, q: Point| (p - q).hypot() < 0.02;
+    assert!(near(seg.p1, mm(5.0718, 2.5673)), "{seg:?}");
+    assert!(near(seg.p2, mm(6.7385, 2.5673)), "{seg:?}");
+    // Centred: the quadratic through the third point at its middle.
+    let (a, b, c) = (Point::new(0.0, 0.0), Point::new(100.0, 0.0), Point::new(50.0, 30.0));
+    let seg = cubic(crate::app::three_point_curve(a, b, c, false, false).segments().next().unwrap());
+    assert!(near(seg.p1, Point::new(100.0 / 3.0, 40.0)), "{seg:?}");
+    assert!(near(seg.p2, Point::new(200.0 / 3.0, 40.0)), "{seg:?}");
+}
+
+/// The usual 3-point curve changes little for a small move of the third
+/// point, also while it passes beyond an end of the chord or far from it
+/// (#6032).
+#[test]
+fn a_three_point_curve_follows_the_third_point_without_jumps() {
+    let (a, b) = (Point::new(0.0, 0.0), Point::new(100.0, 0.0));
+    for y in [5.0, 20.0, 60.0, -35.0] {
+        let mut last: Option<(Point, Point)> = None;
+        for i in 0..=1600 {
+            let c = Point::new(-60.0 + i as f64 * 0.1375, y);
+            let seg = cubic(crate::app::three_point_curve(a, b, c, false, false).segments().next().unwrap());
+            if let Some((p1, p2)) = last {
+                let step = (seg.p1 - p1).hypot().max((seg.p2 - p2).hypot());
+                assert!(step < 4.0, "y {y} at {c:?}: jump {step}");
+            }
+            last = Some((seg.p1, seg.p2));
+        }
+    }
+}
+
 /// Ctrl keeps the chord of a 3-point curve (and the base of a 3-point
 /// rectangle) to steps of the constrain angle, so a bow drawn with Ctrl
 /// stands level; Ctrl did nothing there (#934). (With the 3-point
@@ -6935,6 +6976,8 @@ fn smoother_three_point_curves_pass_through_the_third_point() {
 #[test]
 fn ctrl_keeps_the_three_point_base_to_the_constrain_angle() {
     let (ctx, mut app, first) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(vec![first]);
     app.delete_selection();
     app.set_tool(Tool::ThreePointCurve);
@@ -7105,6 +7148,8 @@ fn ctrl_at_the_third_click_draws_the_circle_on_the_three_point_line() {
 #[test]
 fn ctrl_at_the_third_click_draws_a_bow() {
     let (ctx, mut app, first) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(vec![first]);
     app.delete_selection();
     app.set_tool(Tool::ThreePointCurve);
@@ -7151,15 +7196,17 @@ fn ctrl_at_the_third_click_draws_a_bow() {
     );
     assert!(near(s, a) && near(e, b), "{s:?} {e:?}");
     assert!((top - (cy - r)).abs() < 0.05 && top < c.y, "{top}");
-    // Without Ctrl: the curve through c at its middle, as before (a new
-    // curve, not one going on from the bow's end).
+    // Without Ctrl: the curve through c, passing it at the share of the
+    // way the square roots of its distances to the ends give (#6032), as
+    // before (a new curve, not one going on from the bow's end).
     app.select(Vec::new());
     drag(&ctx, &mut app, sa, sb, Modifiers::NONE, Vec::new());
     click_at(&ctx, &mut app, at, Modifiers::NONE);
     let p = last_path(&app);
     let seg = p.segments().next().expect("segment");
-    let mid = tracedraw_core::geometry::ParamCurve::eval(&seg, 0.5);
-    assert!(near(mid, c), "{mid:?}");
+    let (ra, rb) = ((c - a).hypot().sqrt(), (b - c).hypot().sqrt());
+    let on = tracedraw_core::geometry::ParamCurve::eval(&seg, ra / (ra + rb));
+    assert!(near(on, c), "{on:?}");
 }
 
 #[test]
@@ -8130,6 +8177,13 @@ fn a_focused_clip_frame_picks_and_edits_its_contents() {
     double_click_at(&ctx, &mut app, on_text);
     assert!(app.editing_text());
     assert_eq!(app.edit_text(), "Invitation");
+    // The caret is where the double click was (#5884): to the end.
+    frame(
+        &ctx,
+        &mut app,
+        vec![key(egui::Key::End, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
     frame(
         &ctx,
         &mut app,
@@ -9724,6 +9778,42 @@ fn the_constrain_key_can_be_shift_or_alt() {
     }
 }
 
+/// Shift keeps a line being drawn to steps of the constrain angle, so a
+/// line drawn with Shift held comes out level; Ctrl does not while
+/// drawing, Ctrl is for a line already drawn (#5655). This is the
+/// default for good: do not change it back.
+#[test]
+fn shift_keeps_a_line_being_drawn_to_the_constrain_angle_by_default() {
+    assert_eq!(
+        crate::prefs::CurvePrefs::default().constrain_key,
+        crate::prefs::ConstrainKey::Shift
+    );
+    let level = |app: &App| {
+        let pts: Vec<Point> = last_path(app)
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                tracedraw_core::geometry::PathEl::MoveTo(p)
+                | tracedraw_core::geometry::PathEl::LineTo(p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        pts.len() == 2 && (pts[0].y - pts[1].y).abs() < 1e-6
+    };
+    for tool in [Tool::Freehand, Tool::Bezier, Tool::Polyline] {
+        for (mods, want) in [(Modifiers::SHIFT, true), (Modifiers::CTRL, false)] {
+            let (ctx, mut app, _id) = setup();
+            app.set_tool(tool);
+            let a = app.view.to_screen(Point::new(100.0, 100.0));
+            let b = app.view.to_screen(Point::new(160.0, 104.0));
+            click_at(&ctx, &mut app, a, Modifiers::NONE);
+            click_at(&ctx, &mut app, b, mods);
+            app.finish_curve();
+            assert_eq!(level(&app), want, "{tool:?} with {mods:?}");
+        }
+    }
+}
+
 /// Shift with a marquee turns over the selection of the objects it takes
 /// (#401): one picked, a Shift marquee round all three leaves the other
 /// two picked.
@@ -10130,6 +10220,39 @@ fn a_node_dragged_inside_a_symmetry_snaps_to_what_it_reaches() {
     go(&mut app, Point::new(20.2, 100.2));
     assert_eq!(app.snap_mark.get().map(|m| m.mode), Some(SnapMode::Node));
     assert!((node(&app) - Point::new(20.0, 100.0)).hypot() < 1e-6, "{:?}", node(&app));
+}
+
+/// Options > Snapping "Snap to the copies of a symmetry" (#5901): the
+/// mirror image a symmetry draws is an object to snap to, its corner as
+/// a node; off (the default), only the object itself is.
+#[test]
+fn the_copies_of_a_symmetry_are_snapped_to_when_asked() {
+    let (ctx, mut app, a) = setup();
+    // Mirrored on its right edge: the copy runs from 60 to 110 mm.
+    app.create_symmetry();
+    app.finish_symmetry_edit();
+    app.snap.off = false;
+    app.snap.objects = true;
+    app.snap.guides = false;
+    app.snap.grid = false;
+    app.snap.page = false;
+    app.select(vec![]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let near = Point::new(110.3, 39.8);
+    let corner = Point::new(110.0, 40.0);
+    assert!(
+        app.doc().find_shape(a).is_some_and(|s| !s.effects.is_empty()),
+        "the rectangle has its symmetry"
+    );
+    assert!((app.snap_point(near) - corner).hypot() > 0.1, "off: the copy is not snapped to");
+    app.settings.snap.symmetry_copies = true;
+    assert!(
+        (app.snap_point(near) - corner).hypot() < 1e-6,
+        "{:?}",
+        app.snap_point(near)
+    );
+    // The object's own corner still snaps.
+    assert!((app.snap_point(Point::new(10.2, 9.8)) - Point::new(10.0, 10.0)).hypot() < 1e-6);
 }
 
 #[test]
@@ -10584,6 +10707,8 @@ fn ctrl_or_shift_keeps_a_handle_to_the_constrain_angle() {
 #[test]
 fn ctrl_keeps_the_closing_handle_to_the_constrain_angle() {
     let (ctx, mut app, _) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(Vec::new());
     app.set_tool(Tool::Pen);
     let a = Point::new(100.0, 150.0);
@@ -35202,6 +35327,93 @@ fn a_press_on_selected_characters_without_a_drag_places_the_caret() {
     assert_eq!(app.edit_text(), "two one three");
 }
 
+/// #5666: with Options > Edit > "X, Shift+X and D for fill and outline"
+/// on, X chooses the outline for the eyedropper's Shift+click and back,
+/// Shift+X swaps the fill and outline colours and D puts the default
+/// fill and outline back; off (the start), X picks the Eraser as before.
+#[test]
+fn x_shift_x_and_d_work_the_fill_and_outline_when_asked() {
+    let (ctx, mut app, id) = setup();
+    let tap = |app: &mut App, k: egui::Key, m: Modifiers| {
+        frame(&ctx, app, vec![key(k, m)], m);
+        frame(&ctx, app, vec![key_up(k, m)], Modifiers::NONE);
+    };
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Eraser, "off: the Eraser as before");
+    assert!(!app.color_target_outline);
+    app.set_tool(Tool::Pick);
+    app.select(vec![id]);
+    app.settings.fill_outline_keys = true;
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Pick);
+    assert!(app.color_target_outline, "X chose the outline");
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert!(!app.color_target_outline, "and the fill again");
+    let red = tracedraw_core::Color::rgb8(200, 30, 30);
+    let shape = |app: &App| app.doc().find_shape(id).expect("rect").clone();
+    let outline_before = shape(&app).stroke.map(|s| s.color);
+    tap(&mut app, egui::Key::X, Modifiers::SHIFT);
+    let s = shape(&app);
+    assert_eq!(s.stroke.as_ref().map(|s| s.color), Some(red), "Shift+X swapped");
+    assert_eq!(
+        s.fill,
+        outline_before.map_or(tracedraw_core::Fill::None, tracedraw_core::Fill::Solid)
+    );
+    tap(&mut app, egui::Key::D, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Pick, "D picks no tool while on");
+    let mut d = shape(&app);
+    app.doc().defaults.apply_to(&mut d);
+    let s = shape(&app);
+    assert_eq!((&s.fill, &s.stroke), (&d.fill, &d.stroke), "the defaults");
+}
+
+/// A double click with the Pick tool on a text goes into it with the
+/// caret where the click was, not at the end; with the Text tool a
+/// double click then selects the word, a third click the paragraph and
+/// a fourth all the text (#5884): the third and fourth only put the
+/// caret down, and the word went away.
+#[test]
+fn clicks_on_a_text_place_the_caret_then_select_word_paragraph_and_all() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.settings.autocorrect.enabled = false;
+    app.start_text(Point::new(30.0, 50.0), None);
+    app.text_insert("Hello world\nSecond line");
+    let caret = |app: &mut App, i: usize| {
+        app.text_set_caret_at(i, false);
+        let (a, b, _) = app.text_caret_geometry().expect("caret");
+        a.midpoint(b)
+    };
+    // A quarter into the "l" after "He".
+    let (c2, c3) = (caret(&mut app, 2), caret(&mut app, 3));
+    let at = Point::new(c2.x + (c3.x - c2.x) * 0.25, c2.y);
+    app.finish_text();
+    app.set_tool(Tool::Pick);
+    app.select(Vec::new());
+    let screen = app.view.to_screen(at);
+    double_click_at(&ctx, &mut app, screen);
+    let te = app.text_edit.as_ref().expect("editing the text");
+    assert_eq!((te.anchor, te.caret), (2, 2));
+    // Clicks in a row, with the Text tool now.
+    let clicks = |ctx: &egui::Context, app: &mut App, n: usize| {
+        let m = Modifiers::NONE;
+        for _ in 0..40 {
+            frame(ctx, app, Vec::new(), m);
+        }
+        frame(ctx, app, vec![Event::PointerMoved(screen)], m);
+        for _ in 0..n {
+            frame(ctx, app, vec![button(screen, true, PointerButton::Primary, m)], m);
+            frame(ctx, app, vec![button(screen, false, PointerButton::Primary, m)], m);
+        }
+    };
+    clicks(&ctx, &mut app, 2);
+    assert_eq!(app.text_selected(), "Hello");
+    clicks(&ctx, &mut app, 3);
+    assert_eq!(app.text_selected(), "Hello world");
+    clicks(&ctx, &mut app, 4);
+    assert_eq!(app.text_selected(), "Hello world\nSecond line");
+}
+
 /// While a text is being edited Alt+arrows scroll the view, as on the
 /// page, and leave the typing cursor where it is (#5954).
 #[test]
@@ -35226,4 +35438,3 @@ fn alt_arrows_scroll_the_view_while_typing() {
     press(&mut app, egui::Key::ArrowLeft, Modifiers::NONE);
     assert_ne!(caret(&app), at);
 }
-

@@ -14,7 +14,10 @@ mod text_strips;
 pub use text_strips::{set_tiny_text_strips, tiny_text_strips, with_tiny_text_strips_here};
 mod quick_curves;
 pub use quick_curves::{quick_curves, set_quick_curves, with_quick_curves_here};
-pub use image_cache::{set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced, smooth_bitmaps};
+pub use image_cache::{
+    fine_resampling, set_fine_resampling, set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced,
+    smooth_bitmaps,
+};
 
 /// Cached system/process memory headroom after outstanding large render
 /// plans, in bytes. Not a graphics memory reading. `None` on platforms
@@ -958,6 +961,55 @@ pub fn render_page_progressive_prepared(
     band: &(dyn Fn(u32, &Pixmap) + Sync),
     prepared: Option<&ProgressivePage>,
 ) -> Option<Pixmap> {
+    match progressive(doc, page, opts, cancel, first, band, prepared, true)? {
+        Progressive::Whole(pm) => Some(pm),
+        Progressive::Bands => None,
+    }
+}
+
+/// What [`render_page_progressive_visited`] gives back (#5916).
+#[cfg(not(target_arch = "wasm32"))]
+pub enum Progressive {
+    /// Every band of the picture was handed to the visitor, which puts
+    /// the picture together itself: no whole picture was made here.
+    Bands,
+    /// The picture drawn whole, where bands could not be used (a small
+    /// picture, one core, a lens, blurs too wide, too little memory).
+    Whole(Pixmap),
+}
+
+/// [`render_page_progressive_prepared`] for a visitor that puts the
+/// picture together from the bands it is handed (#5916): the bands are
+/// not also copied into a whole picture of their own, which at 3840 x
+/// 2160 is 33 MB more to allocate and write for every view. `None` when
+/// the render gave up or failed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_page_progressive_visited(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+    first: u32,
+    band: &(dyn Fn(u32, &Pixmap) + Sync),
+    prepared: Option<&ProgressivePage>,
+) -> Option<Progressive> {
+    progressive(doc, page, opts, cancel, first, band, prepared, false)
+}
+
+/// The bands of [`render_page_progressive_prepared`], also put together
+/// into a whole picture when `assemble`.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn progressive(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+    first: u32,
+    band: &(dyn Fn(u32, &Pixmap) + Sync),
+    prepared: Option<&ProgressivePage>,
+    assemble: bool,
+) -> Option<Progressive> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     if (w as u64) * (h as u64) > MAX_PIXELS {
@@ -974,7 +1026,7 @@ pub fn render_page_progressive_prepared(
     let prepared = prepared.filter(|p| p.matches(doc, page) && opts.preview.is_none() && opts.focus.is_none());
     // The page's layers resolved once for every band of this view (#4594).
     let Ok(layers) = doc.layers_drawn_for_page(page) else {
-        return render_page_cancellable(doc, page, opts, cancel);
+        return render_page_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let (lens, blur_mm) = prepared.map_or_else(
         || page_reach_in(doc, &layers),
@@ -988,13 +1040,13 @@ pub fn render_page_progressive_prepared(
         band_layout(h, count, blur_margin(blur_mm, opts.view.zoom))
     };
     let Some(mut bands) = bands.filter(|b| b.len() > 1) else {
-        return render_page_cancellable(doc, page, opts, cancel);
+        return render_page_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let workers = cores.min(bands.len() as u32);
     let Some(scratch) = render_memory::band_peak_bytes(w, h, &bands, Some(workers))
         .and_then(render_memory::reserve)
     else {
-        return render_page_on_one_thread_cancellable(doc, page, opts, cancel);
+        return render_page_on_one_thread_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let middle = |b: &(u32, u32, u32, u32)| (b.0 + b.1) / 2;
     bands.sort_by_key(|b| middle(b).abs_diff(first));
@@ -1011,11 +1063,17 @@ pub fn render_page_progressive_prepared(
     // Assemble each band as it finishes instead of keeping a whole
     // picture of bands beside a second whole picture at the end. Only
     // the workers' current bands and their blur margins stay live.
-    let Some(out) = render_memory::pixmap(w, h) else {
-        drop(scratch);
-        return render_page_on_one_thread_cancellable(doc, page, opts, cancel);
+    // Without `assemble` the visitor puts the picture together and no
+    // whole picture is made here (#5916).
+    let out = if assemble {
+        let Some(out) = render_memory::pixmap(w, h) else {
+            drop(scratch);
+            return render_page_on_one_thread_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
+        };
+        Some(std::sync::Mutex::new(out))
+    } else {
+        None
     };
-    let out = std::sync::Mutex::new(out);
     let done = AtomicUsize::new(0);
     std::thread::scope(|sc| {
         for _ in 0..workers {
@@ -1049,7 +1107,7 @@ pub fn render_page_progressive_prepared(
                 };
                 rows.data_mut().copy_from_slice(src);
                 drop(part);
-                {
+                if let Some(out) = &out {
                     let Ok(mut out) = out.lock() else {
                         return;
                     };
@@ -1069,7 +1127,10 @@ pub fn render_page_progressive_prepared(
     if cancelled() || done.load(Ordering::Relaxed) != bands.len() {
         return None;
     }
-    out.into_inner().ok()
+    match out {
+        Some(out) => out.into_inner().ok().map(Progressive::Whole),
+        None => Some(Progressive::Bands),
+    }
 }
 
 /// How many bands for each core a picture handed over a band at a time
@@ -1308,6 +1369,19 @@ fn rows_with_lenses(y0: u32, y1: u32, h: u32, margin: u32, boxes: &[(u32, u32)])
 /// pixels to the screen: each level halves its sides, and the one
 /// chosen is drawn at between half and the whole of its pixels' size
 /// (level 0 when the picture is drawn at half its size or more).
+/// The size in screen pixels of a `w` x `h` picture drawn with its
+/// pixels-to-screen map `m`, when it is drawn smaller than its pixels on
+/// both sides (for [`image_cache::decode_resampled`]); `None` otherwise.
+fn reduced_size(m: Affine, w: f64, h: f64) -> Option<(u32, u32)> {
+    let c = m.as_coeffs();
+    let (sx, sy) = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+    if !(sx.is_finite() && sy.is_finite()) || sx >= 1.0 || sy >= 1.0 || sx <= 0.0 || sy <= 0.0 {
+        return None;
+    }
+    let side = |n: f64| (n.round().max(1.0)).min(u32::MAX as f64) as u32;
+    Some((side(w * sx), side(h * sy)))
+}
+
 fn bitmap_level(m: Affine) -> u32 {
     let c = m.as_coeffs();
     let scale = c[0].hypot(c[1]).max(c[2].hypot(c[3]));
@@ -1734,6 +1808,12 @@ fn render_page_in_bands(
     if cores < 2 || (w as u64) * (h as u64) < 250_000 || h < BAND_ALIGN * 4 {
         return None;
     }
+    // Focus at 0 % visibility (the text being typed in) draws the objects
+    // in focus alone: the page's layers, their reach and boxes would be
+    // worked out for nothing (#6078).
+    if rest_hidden(opts) {
+        return None;
+    }
     // The page's layers resolved once for the reach, the boxes and every
     // band: resolving them looks through all their objects for fields to
     // fill in (#4594).
@@ -1919,6 +1999,8 @@ fn render_page_whole_layers(
     let resolved;
     let layers = match layers {
         Some(l) => l,
+        // Nothing of the layers is drawn: not resolved either (#6078).
+        None if rest_hidden => &[],
         None => {
             #[cfg(test)]
             PAINT_RESOLVES.with(|n| n.set(n.get() + 1));
@@ -2811,7 +2893,24 @@ impl Renderer<'_> {
                 // leaves out is drawn as it is (live test of 0.41: the
                 // target was ignored).
                 // An outline set behind the fill is drawn first.
-                for (part, faded) in tracedraw_core::live::transparency_parts(&main, target) {
+                // The object's blur, grain or feather stay on it: they
+                // were dropped with the other effects, so a blurred object
+                // given a merge mode came out sharp (#6144).
+                let soft: Vec<_> = shape
+                    .effects
+                    .iter()
+                    .filter(|e| {
+                        matches!(
+                            e,
+                            tracedraw_core::live::Effect::GaussianBlur { .. }
+                                | tracedraw_core::live::Effect::Grain { .. }
+                                | tracedraw_core::live::Effect::Feather { .. }
+                        )
+                    })
+                    .cloned()
+                    .collect();
+                for (mut part, faded) in tracedraw_core::live::transparency_parts(&main, target) {
+                    part.effects.clone_from(&soft);
                     if faded {
                         self.draw_with_mask(&part, parent, &mask, merge);
                     } else {
@@ -3085,7 +3184,15 @@ impl Renderer<'_> {
             // it came twice, the second time over the contents.
             if let Some(sh) = frame.shadow.as_ref().filter(|sh| sh.opacity > 0.0) {
                 if frame.visible && frame.opacity > 0.0 && shape.opacity > 0.0 {
-                    let page_path = (transform * frame.transform) * frame.local_path();
+                    // Cast by the frame as bent by its live warps (#5999).
+                    let page_path = if frame.has_outline_warp() {
+                        transform
+                            * tracedraw_core::live::evaluate_with(frame, self.symbols)
+                                .main
+                                .page_path()
+                    } else {
+                        (transform * frame.transform) * frame.local_path()
+                    };
                     self.draw_object_shadow(sh, frame, transform, &page_path);
                 }
             }
@@ -3238,8 +3345,18 @@ impl Renderer<'_> {
                 // Drawn much smaller than its pixels: from a reduced level
                 // of the picture near the size drawn (#853).
                 let level = bitmap_level(full);
-                if let Some(img) = image_cache::decode_level_shown(png, level, self.flags.draft) {
-                    let m = if level == 0 {
+                // Fine picture resampling on (#5924), in a final render: a
+                // reduced picture from a copy made at the size drawn.
+                let fine = !self.flags.draft && image_cache::fine_resampling();
+                let resampled = fine
+                    .then(|| reduced_size(full, w0, h0))
+                    .flatten()
+                    .and_then(|(w, h)| image_cache::decode_resampled(png, level, w, h));
+                let shown = resampled
+                    .clone()
+                    .or_else(|| image_cache::decode_level_shown(png, level, self.flags.draft));
+                if let Some(img) = shown {
+                    let m = if level == 0 && resampled.is_none() {
                         full.as_coeffs()
                     } else {
                         let (lw, lh) = (img.width().max(1) as f64, img.height().max(1) as f64);
@@ -3283,6 +3400,9 @@ impl Renderer<'_> {
                         && (png_is_black_white(png) || !self.flags.smooth_bitmaps)
                     {
                         tiny_skia::FilterQuality::Nearest
+                    } else if fine && enlarged && resampled.is_none() {
+                        // Enlarged: bicubic, smoother than bilinear (#5924).
+                        tiny_skia::FilterQuality::Bicubic
                     } else {
                         tiny_skia::FilterQuality::Bilinear
                     };
@@ -3823,7 +3943,18 @@ impl Renderer<'_> {
         parent: Affine,
     ) {
         let (w, h) = (self.pixmap.width(), self.pixmap.height());
-        let frame_path = self.screen * (parent * fill_only.page_path());
+        // A frame bent by a live warp (an envelope, a perspective, a
+        // distortion) cuts the contents to its outline as bent and drawn:
+        // they were cut to the outline before the warp, so they showed
+        // outside the frame's letters and missed parts of them (#5999).
+        let frame_page = if fill_only.has_outline_warp() {
+            tracedraw_core::live::evaluate_with(fill_only, self.symbols)
+                .main
+                .page_path()
+        } else {
+            fill_only.page_path()
+        };
+        let frame_path = self.screen * (parent * frame_page);
         let Some(sk) = to_sk_path(&frame_path) else {
             // No frame to cut to: its fill alone, as it is.
             self.draw_shape(fill_only, parent);
@@ -5744,7 +5875,9 @@ impl Renderer<'_> {
     /// `mask` (screen space) towards its inside, 0 on the edge and 1 at
     /// the deepest point; `area` is painted with it. The distances are
     /// worked out on a grid of at most `SHAPED_GRID` pixels across the
-    /// whole mask, so zooming and panning keep the colours in place.
+    /// whole mask while the view moves (`SHAPED_GRID_FINE` for the
+    /// finished picture, an export or a print), so zooming and panning
+    /// keep the colours in place.
     fn fill_shaped(
         &mut self,
         f: &tracedraw_core::Fountain,
@@ -5757,7 +5890,16 @@ impl Renderer<'_> {
         if !(bw > 0.0 && bh > 0.0 && bw.is_finite() && bh.is_finite()) {
             return;
         }
-        let scale = (SHAPED_GRID / bw.max(bh)).min(1.0);
+        // A large shape at close zoom or at print resolution has its
+        // ridges and corners sharp: on a grid of 384 one cell of the
+        // distances spanned a dozen pixels of a 200 mm star at 600 dpi,
+        // its middle lines soft and its slanted bands rippling (#5920).
+        let grid = if self.flags.draft {
+            SHAPED_GRID
+        } else {
+            SHAPED_GRID_FINE
+        };
+        let scale = (grid / bw.max(bh)).min(1.0);
         let gw = (bw * scale).ceil() as u32 + 2;
         let gh = (bh * scale).ceil() as u32 + 2;
         // Grid pixel (1, 1) is the mask's top-left corner.
@@ -5845,59 +5987,74 @@ impl Renderer<'_> {
             return;
         }
         let (x0, y0) = (vis.x0.floor(), vis.y0.floor());
-        let full_w = ((vis.x1.ceil() - x0) as u32).clamp(1, 8192);
-        let full_h = ((vis.y1.ceil() - y0) as u32).clamp(1, 8192);
-        let step = if self.flags.draft {
-            procedural_step(full_w, full_h)
-        } else {
-            1
-        };
-        let w = full_w.div_ceil(step).max(1);
-        let h = full_h.div_ceil(step).max(1);
-        // The sampler can depend on the page bounds even when the same
-        // pixels cover the same screen rectangle, as for a texture whose
-        // grain is measured in millimetres. The exact screen bounds also
-        // determine the sampling phase inside that rectangle.
-        let page_bounds = [b.x0, b.y0, b.x1, b.y1].map(f64::to_bits);
-        let screen_bounds = [sb.x0, sb.y0, sb.x1, sb.y1].map(f64::to_bits);
-        let cache_key = format!(
-            "{key}|{page_bounds:x?}|{screen_bounds:x?}|{x0},{y0},{w},{h},{step}"
-        );
-        let pm = match procedural_cache_get(&cache_key) {
-            Some(pm) => pm,
-            None => {
-                let Some(mut pm) = Pixmap::new(w, h) else {
+        let (whole_w, whole_h) = (vis.x1.ceil() - x0, vis.y1.ceil() - y0);
+        if whole_w <= PROCEDURAL_SIDE && whole_h <= PROCEDURAL_SIDE {
+            let (w, h) = ((whole_w as u32).max(1), (whole_h as u32).max(1));
+            let step = if self.flags.draft { procedural_step(w, h) } else { 1 };
+            let Some(pm) = procedural_piece(key, &b, &sb, x0, y0, w, h, step, &f) else {
+                return;
+            };
+            let mut paint = Paint::default();
+            paint.anti_alias = self.flags.anti_alias;
+            paint.shader = tiny_skia::Pattern::new(
+                (*pm).as_ref(),
+                SpreadMode::Pad,
+                tiny_skia::FilterQuality::Bilinear,
+                1.0,
+                Transform::from_translate(x0 as f32, y0 as f32)
+                    .pre_scale(step as f32, step as f32),
+            );
+            self.pixmap
+                .fill_path(sk, &paint, rule, Transform::identity(), None);
+            return;
+        }
+        // Wider or taller than one piece (a wide page exported at a high
+        // resolution): worked out in pieces at full resolution, each drawn
+        // into its own place, so the fill keeps varying across the whole
+        // object (#5919: one piece, capped, stretched its last column or
+        // row over the rest).
+        let side = PROCEDURAL_PIECE as f64;
+        let mut py = y0;
+        while py < y0 + whole_h {
+            let ph = side.min(y0 + whole_h - py) as u32;
+            let mut px = x0;
+            while px < x0 + whole_w {
+                let pw = side.min(x0 + whole_w - px) as u32;
+                let Some(pm) = procedural_piece(key, &b, &sb, px, py, pw, ph, 1, &f) else {
                     return;
                 };
-                let (bw, bh) = (sb.width(), sb.height());
-                let st = step as f64;
-                let row = |y: u32, out: &mut [tiny_skia::PremultipliedColorU8]| {
-                    for (x, px) in out.iter_mut().enumerate() {
-                        let u = (x0 + (x as f64 + 0.5) * st - sb.x0) / bw;
-                        let v = 1.0 - (y0 + (y as f64 + 0.5) * st - sb.y0) / bh;
-                        let (c, o) = f(u, v);
-                        let [r, g, bb] = c.to_rgb8();
-                        let a = (o.clamp(0.0, 1.0) * 255.0).round() as u8;
-                        *px = tiny_skia::ColorU8::from_rgba(r, g, bb, a).premultiply();
-                    }
+                let Some(mut piece) = Pixmap::new(pw, ph) else {
+                    return;
                 };
-                for_rows(pm.pixels_mut(), w as usize, &row);
-                let pm = std::sync::Arc::new(pm);
-                procedural_cache_put(cache_key, pm.clone());
-                pm
+                let mut paint = Paint::default();
+                paint.anti_alias = self.flags.anti_alias;
+                paint.shader = tiny_skia::Pattern::new(
+                    (*pm).as_ref(),
+                    SpreadMode::Pad,
+                    tiny_skia::FilterQuality::Nearest,
+                    1.0,
+                    // The path's move to the piece moves the shader too.
+                    Transform::from_translate(px as f32, py as f32),
+                );
+                piece.fill_path(
+                    sk,
+                    &paint,
+                    rule,
+                    Transform::from_translate(-px as f32, -py as f32),
+                    None,
+                );
+                self.pixmap.draw_pixmap(
+                    px as i32,
+                    py as i32,
+                    piece.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+                px += side;
             }
-        };
-        let mut paint = Paint::default();
-        paint.anti_alias = self.flags.anti_alias;
-        paint.shader = tiny_skia::Pattern::new(
-            (*pm).as_ref(),
-            SpreadMode::Pad,
-            tiny_skia::FilterQuality::Bilinear,
-            1.0,
-            Transform::from_translate(x0 as f32, y0 as f32).pre_scale(step as f32, step as f32),
-        );
-        self.pixmap
-            .fill_path(sk, &paint, rule, Transform::identity(), None);
+            py += side;
+        }
     }
 
     /// A pattern fill: the block of tiles that repeats (one tile, or the
@@ -5927,6 +6084,9 @@ impl Renderer<'_> {
             placement.place()
         };
         let unit_to_screen = self.screen * to_page * placement.cell(tile);
+        if self.fill_pattern_direct(p, &placement, tile, unit_to_screen, sk, rule) {
+            return;
+        }
         let Some((pm, px_to_unit)) = self.pattern_cell(p, &placement, tile, unit_to_screen) else {
             return;
         };
@@ -5955,6 +6115,153 @@ impl Renderer<'_> {
         paint.anti_alias = self.flags.anti_alias;
         paint.shader =
             tiny_skia::Pattern::new(pm.as_ref().as_ref(), SpreadMode::Repeat, quality, 1.0, t);
+        self.pixmap
+            .fill_path(sk, &paint, rule, Transform::identity(), None);
+    }
+
+    /// A two-colour or vector pattern whose block of tiles would be
+    /// larger on screen than its picture may be (1024 and 2048 pixels a
+    /// side) painted straight onto the part of the target the object
+    /// covers, every tile copy there at full resolution, instead of the
+    /// block baked at the cap and stretched soft (#5918: a 120 mm tile
+    /// exported at 600 dpi spans 2835 pixels). False when the block fits
+    /// its picture, or would need too many copies: the block is used.
+    fn fill_pattern_direct(
+        &mut self,
+        p: &tracedraw_core::Pattern,
+        placement: &tracedraw_core::style::PatternPlacement,
+        tile: tracedraw_core::geometry::Size,
+        unit_to_screen: Affine,
+        sk: &SkPath,
+        rule: FillRule,
+    ) -> bool {
+        let cap = match p {
+            tracedraw_core::Pattern::TwoColor { .. } => PATTERN_TWO_COLOR_SIDE,
+            tracedraw_core::Pattern::Vector { .. } => PATTERN_VECTOR_SIDE,
+            tracedraw_core::Pattern::Bitmap { .. } => return false,
+        };
+        if !direct_patterns_on() {
+            return false;
+        }
+        let o = unit_to_screen * Point::new(0.0, 0.0);
+        let ex = ((unit_to_screen * Point::new(1.0, 0.0)) - o).hypot();
+        let ey = ((unit_to_screen * Point::new(0.0, 1.0)) - o).hypot();
+        if !(ex.is_finite() && ey.is_finite()) || (ex.round() <= cap && ey.round() <= cap) {
+            return false;
+        }
+        let Some((ax, ay, aw, ah)) = self.direct_area(sk) else {
+            return true;
+        };
+        if unit_to_screen.determinant().abs() < 1e-12 {
+            return false;
+        }
+        let to_unit = unit_to_screen.inverse();
+        let area = Rect::new(
+            f64::from(ax),
+            f64::from(ay),
+            f64::from(ax) + f64::from(aw),
+            f64::from(ay) + f64::from(ah),
+        );
+        let reach = (to_unit * area.to_path(0.01)).bounding_box();
+        let cell = placement.cell(tile);
+        let cell_inv = cell.inverse();
+        let Some(mut pm) = Pixmap::new(aw, ah) else {
+            return false;
+        };
+        match p {
+            tracedraw_core::Pattern::TwoColor {
+                tile: kind,
+                front,
+                back,
+                ..
+            } => {
+                let [fr, fg, fb] = front.to_rgb8();
+                let [br, bg, bb] = back.to_rgb8();
+                let fc = tiny_skia::ColorU8::from_rgba(fr, fg, fb, 255).premultiply();
+                let bc = tiny_skia::ColorU8::from_rgba(br, bg, bb, 255).premultiply();
+                let data = pm.pixels_mut();
+                for y in 0..ah {
+                    for x in 0..aw {
+                        let at = Point::new(
+                            f64::from(ax) + f64::from(x) + 0.5,
+                            f64::from(ay) + f64::from(y) + 0.5,
+                        );
+                        let u = to_unit * at;
+                        let unit = Point::new(u.x - u.x.floor(), u.y - u.y.floor());
+                        let (tu, tv) = placement.tile_uv(cell * unit, tile);
+                        if let Some(px) = data.get_mut((y * aw + x) as usize) {
+                            *px = if kind.front(tu, tv) { fc } else { bc };
+                        }
+                    }
+                }
+            }
+            tracedraw_core::Pattern::Vector {
+                shapes, tile: own, ..
+            } => {
+                let content = Affine::scale_non_uniform(
+                    tile.width / own.width.max(1e-9),
+                    tile.height / own.height.max(1e-9),
+                );
+                // The blocks the area reaches, one more round them for
+                // the copies of a shifted or mirrored placement that lie
+                // past their block's edge.
+                let (i0, i1) = (reach.x0.floor() as i64 - 1, reach.x1.ceil() as i64 + 1);
+                let (j0, j1) = (reach.y0.floor() as i64 - 1, reach.y1.ceil() as i64 + 1);
+                let tiles = placement.tile_copies(tile);
+                let blocks = (i1 - i0 + 1).saturating_mul(j1 - j0 + 1);
+                if blocks.saturating_mul(tiles.len() as i64) > PATTERN_DIRECT_COPIES {
+                    return false;
+                }
+                let to_area = Affine::translate((-f64::from(ax), -f64::from(ay)));
+                let mut copies = Vec::new();
+                for j in j0..=j1 {
+                    for i in i0..=i1 {
+                        let block = Affine::translate((i as f64, j as f64));
+                        for copy in &tiles {
+                            copies.push(to_area * unit_to_screen * block * cell_inv * *copy * content);
+                        }
+                    }
+                }
+                let Some(drawn) = self.render_vector_cell(
+                    shapes,
+                    Rect::new(0.0, 0.0, own.width, own.height),
+                    &copies,
+                    aw,
+                    ah,
+                ) else {
+                    return false;
+                };
+                pm = drawn;
+            }
+            tracedraw_core::Pattern::Bitmap { .. } => return false,
+        }
+        self.fill_with_area(&pm, ax, ay, sk, rule);
+        true
+    }
+
+    /// The part of the target `sk` covers, in whole pixels: (x, y,
+    /// width, height). None when it covers none of it.
+    fn direct_area(&self, sk: &SkPath) -> Option<(i32, i32, u32, u32)> {
+        let b = sk.bounds();
+        let x0 = (b.left().floor() as i64).max(0);
+        let y0 = (b.top().floor() as i64).max(0);
+        let x1 = (b.right().ceil() as i64).min(i64::from(self.pixmap.width()));
+        let y1 = (b.bottom().ceil() as i64).min(i64::from(self.pixmap.height()));
+        (x1 > x0 && y1 > y0).then(|| (x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32))
+    }
+
+    /// Fill `sk` with the pixels of `pm`, which lie on the target at
+    /// (`x`, `y`), pixel for pixel.
+    fn fill_with_area(&mut self, pm: &Pixmap, x: i32, y: i32, sk: &SkPath, rule: FillRule) {
+        let mut paint = Paint::default();
+        paint.anti_alias = self.flags.anti_alias;
+        paint.shader = tiny_skia::Pattern::new(
+            pm.as_ref(),
+            SpreadMode::Pad,
+            tiny_skia::FilterQuality::Nearest,
+            1.0,
+            Transform::from_translate(x as f32, y as f32),
+        );
         self.pixmap
             .fill_path(sk, &paint, rule, Transform::identity(), None);
     }
@@ -6005,7 +6312,7 @@ impl Renderer<'_> {
                 back,
                 ..
             } => {
-                let (tw, th) = size(1024);
+                let (tw, th) = size(PATTERN_TWO_COLOR_SIDE as u32);
                 let key =
                     format!("pat2|{kind:?}|{front:?}|{back:?}|{placement:?}|{tile:?}|{tw}x{th}");
                 if let Some(pm) = procedural_cache_get(&key) {
@@ -6096,7 +6403,7 @@ impl Renderer<'_> {
             tracedraw_core::Pattern::Vector {
                 shapes, tile: own, ..
             } => {
-                let (tw, th) = size(2048);
+                let (tw, th) = size(PATTERN_VECTOR_SIDE as u32);
                 // The tile's content stretched to the tile size placed.
                 let content = Affine::scale_non_uniform(
                     tile.width / own.width.max(1e-9),
@@ -6137,8 +6444,11 @@ impl Renderer<'_> {
         if !(tw_mm.is_finite() && th_mm.is_finite()) || tw_mm <= 0.0 || th_mm <= 0.0 {
             return;
         }
-        let tw = ((tw_mm * self.zoom).round() as u32).clamp(1, 2048);
-        let th = ((th_mm * self.zoom).round() as u32).clamp(1, 2048);
+        if self.fill_procedural_tile_direct(p, &tile, sk, rule) {
+            return;
+        }
+        let tw = ((tw_mm * self.zoom).round() as u32).clamp(1, PATTERN_VECTOR_SIDE as u32);
+        let th = ((th_mm * self.zoom).round() as u32).clamp(1, PATTERN_VECTOR_SIDE as u32);
         let key = format!("procedural|{p:?}|{tw}x{th}|{}", self.flags.anti_alias);
         let pm = match procedural_cache_get(&key) {
             Some(pm) => pm,
@@ -6188,6 +6498,76 @@ impl Renderer<'_> {
         );
         self.pixmap
             .fill_path(sk, &paint, rule, Transform::identity(), None);
+    }
+
+    /// A procedural fill whose tile would be larger on screen than its
+    /// picture may be (2048 pixels a side): every copy of the tile on
+    /// the part of the target the object covers painted straight there
+    /// at full resolution, from the page origin as the repeated tile is,
+    /// instead of the tile baked at the cap and stretched soft (#5918).
+    /// False when the tile fits its picture or would need too many
+    /// copies.
+    fn fill_procedural_tile_direct(
+        &mut self,
+        p: &tracedraw_core::Procedural,
+        tile: &tracedraw_core::procedural::ProceduralTile,
+        sk: &SkPath,
+        rule: FillRule,
+    ) -> bool {
+        let (tw_mm, th_mm) = (tile.size.width, tile.size.height);
+        let (fw, fh) = (tw_mm * self.zoom, th_mm * self.zoom);
+        if !direct_patterns_on()
+            || !(fw.is_finite() && fh.is_finite())
+            || (fw.round() <= PATTERN_VECTOR_SIDE && fh.round() <= PATTERN_VECTOR_SIDE)
+            || fw <= 0.0
+            || fh <= 0.0
+        {
+            return false;
+        }
+        let Some((ax, ay, aw, ah)) = self.direct_area(sk) else {
+            return true;
+        };
+        let o = self.screen * Point::new(0.0, 0.0);
+        let (x0, y0) = (f64::from(ax), f64::from(ay));
+        let (x1, y1) = (x0 + f64::from(aw), y0 + f64::from(ah));
+        let k0 = ((x0 - o.x) / fw).floor() as i64;
+        let k1 = ((x1 - o.x) / fw).ceil() as i64;
+        let l0 = ((y0 - o.y) / fh).floor() as i64;
+        let l1 = ((y1 - o.y) / fh).ceil() as i64;
+        if (k1 - k0 + 1).saturating_mul(l1 - l0 + 1) > PATTERN_DIRECT_COPIES {
+            return false;
+        }
+        let Some(mut pm) = Pixmap::new(aw, ah) else {
+            return false;
+        };
+        if let Some(bg) = p.background {
+            pm.fill(sk_color(bg));
+        }
+        let mut paint = Paint::default();
+        paint.anti_alias = self.flags.anti_alias;
+        paint.set_color(sk_color(p.foreground));
+        for l in l0..=l1 {
+            for k in k0..=k1 {
+                // Tile space (mm, Y up, origin bottom-left) to the area's
+                // pixels, the tile's top left corner where the repeated
+                // tile puts it.
+                let to_px = Affine::new([
+                    self.zoom,
+                    0.0,
+                    0.0,
+                    -self.zoom,
+                    o.x + k as f64 * fw - x0,
+                    o.y + l as f64 * fh + fh - y0,
+                ]);
+                for path in &tile.paths {
+                    if let Some(sp) = to_sk_path_in(to_px, path) {
+                        pm.fill_path(&sp, &paint, FillRule::Winding, Transform::identity(), None);
+                    }
+                }
+            }
+        }
+        self.fill_with_area(&pm, ax, ay, sk, rule);
+        true
     }
 
     /// Rasterise a vector pattern's block of tiles: the tile's shapes
@@ -6539,7 +6919,16 @@ fn casts_whole(ev: &tracedraw_core::live::Evaluated) -> bool {
 /// as a body turned in space does); the second reaches round what its
 /// effects add. `None` when they are not finite.
 fn cast_boxes(shape: &Shape, parent: Affine) -> Option<(Rect, Rect)> {
-    let plain = || (parent * shape.page_path()).bounding_box();
+    // A clip frame is measured on its frame as its live warps bend it, as
+    // drawn (#5999: an enveloped text frame's perspective shadow hung from
+    // the box of the text before its envelope, above and left of it).
+    let plain = || match &shape.kind {
+        ShapeKind::ClipFrame { frame, .. } if frame.has_outline_warp() => (parent
+            * shape.transform
+            * tracedraw_core::live::evaluate(frame).main.page_path())
+        .bounding_box(),
+        _ => (parent * shape.page_path()).bounding_box(),
+    };
     let (b, extent) = if shape.has_live_effects() {
         let drawn = (!shape.effects.is_empty())
             .then(|| tracedraw_core::live::evaluate(shape).main.page_path())
@@ -6679,13 +7068,24 @@ fn silhouette(
             }
         }
         ShapeKind::ClipFrame { frame, contents } => {
-            let Some(sk_frame) = to_sk_path(&(inner * frame.page_path())) else {
+            // A frame bent by live warps cuts and casts as bent (#5999).
+            let frame_path = if frame.has_outline_warp() {
+                tracedraw_core::live::evaluate(frame).main.page_path()
+            } else {
+                frame.page_path()
+            };
+            let Some(sk_frame) = to_sk_path(&(inner * frame_path)) else {
                 return;
             };
             // A filled frame shows whole: its fill casts the shadow, and
             // the contents, all inside it, add nothing. Painted over the
             // fill they thickened its soft edge, a darker line along a
-            // sharp shadow's edge.
+            // sharp shadow's edge. A frame with live effects casts what
+            // they draw too (the body of an extrusion).
+            if !matches!(frame.fill, Fill::None) && frame.visible && !frame.effects.is_empty() {
+                silhouette(layer, frame, inner, clip, anti_alias, text);
+                return;
+            }
             if !matches!(frame.fill, Fill::None) && frame.visible {
                 let mut paint = Paint::default();
                 paint.anti_alias = anti_alias;
@@ -6771,10 +7171,17 @@ fn layer_alpha_sampler(layer: &Pixmap, k: f64, pad: u32) -> impl Fn(u32, u32) ->
 }
 
 /// A box blur of `radius` pixels and `passes` passes on `pm`, however
-/// wide: past [`BLUR_REACH`] it runs on a copy that many times smaller,
-/// then blown back up, so a shadow keeps its width at every zoom (#2895).
+/// wide. For an export, a print or Convert to Bitmap it runs at the
+/// picture's own pixels at any radius: the sliding box costs the same
+/// whatever its width. On screen, past [`BLUR_REACH`], it runs on a copy
+/// that many times smaller, then blown back up, so a shadow keeps its
+/// width at every zoom (#2895); that copy keeps 8 more bits for each
+/// channel through the passes and the blow-up, so a wide shadow's tail
+/// fades smoothly instead of in bands as wide as the copy's pixels and
+/// no step shows where the radius passes the reach while zooming
+/// (#5921).
 fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
-    if radius <= BLUR_REACH {
+    if radius <= BLUR_REACH || !accel::drawing_on_screen() {
         accel::box_blur(pm, radius, passes);
         return;
     }
@@ -6783,13 +7190,17 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
     let (w, h) = (pm.width(), pm.height());
     let ku = k as u32;
     let (sw, sh) = (w.div_ceil(ku), h.div_ceil(ku));
-    let Some(mut small) = Pixmap::new(sw, sh) else {
+    let Some(len) = (sw as usize)
+        .checked_mul(sh as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
         accel::box_blur(pm, BLUR_REACH, passes);
         return;
     };
+    // Each channel times 256: the levels between two of the picture's.
+    let mut small = vec![0u16; len];
     {
         let src = pm.data();
-        let dst = small.data_mut();
         for sy in 0..sh {
             for sx in 0..sw {
                 let mut acc = [0u32; 4];
@@ -6804,17 +7215,22 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                     }
                 }
                 let o = ((sy * sw + sx) * 4) as usize;
+                let n = n.max(1);
                 for c in 0..4 {
-                    dst[o + c] = ((acc[c] + n / 2) / n.max(1)) as u8;
+                    small[o + c] = ((acc[c] * 256 + n / 2) / n) as u16;
                 }
             }
         }
     }
-    let r = (f64::from(radius) / f64::from(k)).round() as i32;
-    accel::box_blur(&mut small, r, passes);
+    let r = ((f64::from(radius) / f64::from(k)).round() as usize).max(1);
+    let mut tmp = vec![0u16; len];
+    let (swu, shu) = (sw as usize, sh as usize);
+    for _ in 0..passes {
+        blur_pass16(&small, &mut tmp, swu, shu, r, true);
+        blur_pass16(&tmp, &mut small, swu, shu, r, false);
+    }
     let kf = f64::from(k);
     let (sw, sh) = (i64::from(sw), i64::from(sh));
-    let sd = small.data();
     let dst = pm.data_mut();
     for y in 0..h {
         let fy = (f64::from(y) + 0.5) / kf - 0.5;
@@ -6832,12 +7248,14 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                 (ix as i64).clamp(0, sw - 1),
                 (ix as i64 + 1).clamp(0, sw - 1),
             );
-            let p = |xx: i64, yy: i64, c: usize| f64::from(sd[((yy * sw + xx) * 4) as usize + c]);
+            let p = |xx: i64, yy: i64, c: usize| f64::from(small[((yy * sw + xx) * 4) as usize + c]);
             let o = ((y * w + x) * 4) as usize;
             let mut v: [u8; 4] = std::array::from_fn(|c| {
                 let top = p(x0, y0, c) * (1.0 - tx) + p(x1, y0, c) * tx;
                 let bottom = p(x0, y1, c) * (1.0 - tx) + p(x1, y1, c) * tx;
-                (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8
+                ((top * (1.0 - ty) + bottom * ty) / 256.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
             });
             // Premultiplied: no channel above the alpha.
             let a = v[3];
@@ -6845,6 +7263,50 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                 *c = (*c).min(a);
             }
             dst[o..o + 4].copy_from_slice(&v);
+        }
+    }
+}
+
+/// [`blur_pass`] on channels held at 256 times their level.
+fn blur_pass16(src: &[u16], dst: &mut [u16], w: usize, h: usize, r: usize, horizontal: bool) {
+    let (outer, inner) = if horizontal { (h, w) } else { (w, h) };
+    if inner == 0 {
+        return;
+    }
+    let idx = |o: usize, i: usize| -> usize {
+        if horizontal {
+            (o * w + i) * 4
+        } else {
+            (i * w + o) * 4
+        }
+    };
+    let span = (2 * r + 1) as u64;
+    let half = span / 2;
+    for o in 0..outer {
+        let mut acc = [0u64; 4];
+        // The edge pixels repeated, as the 8-bit passes do.
+        for i in 0..=r {
+            let p = idx(o, i.min(inner - 1));
+            for c in 0..4 {
+                acc[c] += u64::from(src[p + c]);
+            }
+        }
+        for _ in 0..r {
+            let p = idx(o, 0);
+            for c in 0..4 {
+                acc[c] += u64::from(src[p + c]);
+            }
+        }
+        for i in 0..inner {
+            let d = idx(o, i);
+            for c in 0..4 {
+                dst[d + c] = ((acc[c] + half) / span) as u16;
+            }
+            let add = idx(o, (i + r + 1).min(inner - 1));
+            let sub = idx(o, i.saturating_sub(r));
+            for c in 0..4 {
+                acc[c] = acc[c] + u64::from(src[add + c]) - u64::from(src[sub + c]);
+            }
         }
     }
 }
@@ -7345,6 +7807,9 @@ fn outline_paint(stroke: &Stroke, transform: Affine) -> Option<Fill> {
 /// distances on.
 const SHAPED_GRID: f32 = 384.0;
 
+/// [`SHAPED_GRID`] for a finished picture, an export or a print.
+const SHAPED_GRID_FINE: f32 = 1536.0;
+
 /// For each pixel of a `w` by `h` grid, the distance in pixels from its
 /// centre to the edge of the region `inside` marks (0 outside): exact
 /// Euclidean distance to the nearest outside pixel, less the half pixel
@@ -7426,6 +7891,59 @@ fn procedural_step(w: u32, h: u32) -> u32 {
         350_001..=1_400_000 => 2,
         _ => 3,
     }
+}
+
+/// The widest or tallest stretch of a procedural fill worked out as one
+/// picture; past it the fill is worked out in pieces of
+/// [`PROCEDURAL_PIECE`] pixels.
+const PROCEDURAL_SIDE: f64 = 8192.0;
+const PROCEDURAL_PIECE: u32 = 4096;
+
+/// A procedural fill's picture for the `w` × `h` screen pixels from
+/// (`x0`, `y0`), one sample every `step` pixels, `f` sampled at the
+/// object's (u, v) across its screen bounds `sb` (`b` on the page); kept
+/// in the procedural cache.
+#[allow(clippy::too_many_arguments)]
+fn procedural_piece(
+    key: &str,
+    b: &tracedraw_core::Rect,
+    sb: &tracedraw_core::Rect,
+    x0: f64,
+    y0: f64,
+    full_w: u32,
+    full_h: u32,
+    step: u32,
+    f: &(impl Fn(f64, f64) -> (Color, f32) + Sync),
+) -> Option<std::sync::Arc<Pixmap>> {
+    let w = full_w.div_ceil(step).max(1);
+    let h = full_h.div_ceil(step).max(1);
+    // The sampler can depend on the page bounds even when the same
+    // pixels cover the same screen rectangle, as for a texture whose
+    // grain is measured in millimetres. The exact screen bounds also
+    // determine the sampling phase inside that rectangle.
+    let page_bounds = [b.x0, b.y0, b.x1, b.y1].map(f64::to_bits);
+    let screen_bounds = [sb.x0, sb.y0, sb.x1, sb.y1].map(f64::to_bits);
+    let cache_key = format!("{key}|{page_bounds:x?}|{screen_bounds:x?}|{x0},{y0},{w},{h},{step}");
+    if let Some(pm) = procedural_cache_get(&cache_key) {
+        return Some(pm);
+    }
+    let mut pm = Pixmap::new(w, h)?;
+    let (bw, bh) = (sb.width(), sb.height());
+    let st = step as f64;
+    let row = |y: u32, out: &mut [tiny_skia::PremultipliedColorU8]| {
+        for (x, px) in out.iter_mut().enumerate() {
+            let u = (x0 + (x as f64 + 0.5) * st - sb.x0) / bw;
+            let v = 1.0 - (y0 + (y as f64 + 0.5) * st - sb.y0) / bh;
+            let (c, o) = f(u, v);
+            let [r, g, bb] = c.to_rgb8();
+            let a = (o.clamp(0.0, 1.0) * 255.0).round() as u8;
+            *px = tiny_skia::ColorU8::from_rgba(r, g, bb, a).premultiply();
+        }
+    };
+    for_rows(pm.pixels_mut(), w as usize, &row);
+    let pm = std::sync::Arc::new(pm);
+    procedural_cache_put(cache_key, pm.clone());
+    Some(pm)
 }
 
 /// Fill the rows of `px` (`w` pixels wide) with `row`, on several threads
@@ -7642,6 +8160,18 @@ fn mesh_cell_subdivisions(cell: Rect, size: f64, w: usize, h: usize) -> Option<u
     Some(((size / MESH_CHORD).ceil() as usize).clamp(1, MESH_MAX_SUBDIVISIONS))
 }
 
+/// The pieces a part of a cell cut adaptively is laid out in at most,
+/// each way, before it is cut in four instead (#5923).
+const MESH_LEAF_SUBDIVISIONS: usize = 64;
+
+/// Whether a cell `size` pixels across is cut adaptively (#5923): one
+/// grid of [`MESH_MAX_SUBDIVISIONS`] would leave pieces longer than
+/// [`MESH_CHORD`] pixels, which show as facets along curved sides when
+/// zoomed in close.
+fn mesh_cell_adaptive(size: f64) -> bool {
+    size / MESH_CHORD > MESH_MAX_SUBDIVISIONS as f64
+}
+
 /// The triangles of the mesh `m` (its nodes taken through `to_raster`,
 /// which maps them to the pixels of a picture `w` x `h`), handed to
 /// `paint` in batches of at most `MESH_TRIANGLE_BATCH`: every cell as a
@@ -7746,6 +8276,23 @@ fn mesh_triangles(
             let Some(k) = mesh_cell_subdivisions(cell, size, w, h) else {
                 continue;
             };
+            let colour_at = |u: f64, v: f64| {
+                if m.smooth {
+                    smooth_at(r as usize, c as usize, u, v)
+                } else {
+                    bilinear(r as usize, c as usize, u, v)
+                }
+            };
+            // A cell far larger than one grid can cut finely enough: its
+            // parameter square is cut in four again and again, the parts
+            // off the picture left out before any of their points are
+            // worked out, until each part is fine enough for a grid of
+            // its own (#5923).
+            if mesh_cell_adaptive(size) {
+                let patch = CoonsPatch { top, bottom, left, right };
+                mesh_cell_parts(&patch, &colour_at, w, h, &mut grid, &mut tris, &mut paint);
+                continue;
+            }
             // The sides evaluated once each; the Coons patch mixes them.
             let steps = |curve: tracedraw_core::geometry::CubicBez, out: &mut Vec<Point>| {
                 out.clear();
@@ -7762,11 +8309,7 @@ fn mesh_triangles(
                 let v = j as f64 / k as f64;
                 for i in 0..=k {
                     let u = i as f64 / k as f64;
-                    let colour = if m.smooth {
-                        smooth_at(r as usize, c as usize, u, v)
-                    } else {
-                        bilinear(r as usize, c as usize, u, v)
-                    };
+                    let colour = colour_at(u, v);
                     let (Some(rgba), Some(&t), Some(&bo), Some(&l), Some(&ri)) = (
                         colour,
                         tops.get(i),
@@ -7824,6 +8367,127 @@ fn mesh_triangles(
     }
     if !tris.is_empty() {
         paint(&tris);
+    }
+}
+
+/// A mesh cell's four sides in pixels: the Coons patch between them.
+struct CoonsPatch {
+    top: tracedraw_core::geometry::CubicBez,
+    bottom: tracedraw_core::geometry::CubicBez,
+    left: tracedraw_core::geometry::CubicBez,
+    right: tracedraw_core::geometry::CubicBez,
+}
+
+impl CoonsPatch {
+    /// The point of the patch at `(u, v)`, both 0 to 1.
+    fn at(&self, u: f64, v: f64) -> Point {
+        use tracedraw_core::geometry::ParamCurve;
+        let (a, b, d, e) = (self.top.p0, self.top.p3, self.bottom.p0, self.bottom.p3);
+        let p = self.top.eval(u).to_vec2() * (1.0 - v)
+            + self.bottom.eval(u).to_vec2() * v
+            + self.left.eval(v).to_vec2() * (1.0 - u)
+            + self.right.eval(v).to_vec2() * u
+            - a.to_vec2() * ((1.0 - u) * (1.0 - v))
+            - b.to_vec2() * (u * (1.0 - v))
+            - d.to_vec2() * ((1.0 - u) * v)
+            - e.to_vec2() * (u * v);
+        p.to_point()
+    }
+}
+
+/// The triangles of one large mesh cell cut adaptively (#5923): its
+/// parameter square is cut in four, each part looked at through a 3 x 3
+/// set of its points, a part off the `w` x `h` picture (with a margin for
+/// the patch bulging between those points) left out, a part small enough
+/// laid out as a grid of pieces [`MESH_CHORD`] pixels long, a larger one
+/// cut in four again. The pieces stay that short at any zoom, and only
+/// the parts that show are worked out.
+fn mesh_cell_parts(
+    patch: &CoonsPatch,
+    colour_at: &dyn Fn(f64, f64) -> Option<[f32; 4]>,
+    w: usize,
+    h: usize,
+    grid: &mut Vec<MeshVertex>,
+    tris: &mut Vec<[MeshVertex; 3]>,
+    paint: &mut dyn FnMut(&[[MeshVertex; 3]]),
+) {
+    let mut parts = vec![(0.0f64, 1.0f64, 0.0f64, 1.0f64)];
+    while let Some((u0, u1, v0, v1)) = parts.pop() {
+        let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
+        let mut pts = [Point::ZERO; 9];
+        for (j, v) in [v0, vm, v1].into_iter().enumerate() {
+            for (i, u) in [u0, um, u1].into_iter().enumerate() {
+                pts[j * 3 + i] = patch.at(u, v);
+            }
+        }
+        if pts.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            continue;
+        }
+        // The part's size: its longest run of points across, each way.
+        let run = |a: usize, b: usize, c: usize| (pts[a] - pts[b]).hypot() + (pts[b] - pts[c]).hypot();
+        let size = [run(0, 1, 2), run(3, 4, 5), run(6, 7, 8), run(0, 3, 6), run(1, 4, 7), run(2, 5, 8)]
+            .into_iter()
+            .fold(0.0f64, f64::max);
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in &pts {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        let grow = size * 0.25 + MESH_CHORD;
+        if x1 + grow < -1.0 || y1 + grow < -1.0 || x0 - grow > w as f64 + 1.0 || y0 - grow > h as f64 + 1.0 {
+            continue;
+        }
+        let k = (size / MESH_CHORD).ceil().max(1.0);
+        // Cut in four while finer than a grid can be, and while the part
+        // is still more than a hair of the cell (a degenerate patch).
+        if k > MESH_LEAF_SUBDIVISIONS as f64 && u1 - u0 > 1e-9 && v1 - v0 > 1e-9 {
+            parts.extend([(u0, um, v0, vm), (um, u1, v0, vm), (u0, um, vm, v1), (um, u1, vm, v1)]);
+            continue;
+        }
+        let k = (k as usize).min(MESH_LEAF_SUBDIVISIONS);
+        grid.clear();
+        let mut ok = true;
+        'part: for j in 0..=k {
+            let v = v0 + (v1 - v0) * j as f64 / k as f64;
+            for i in 0..=k {
+                let u = u0 + (u1 - u0) * i as f64 / k as f64;
+                let Some(rgba) = colour_at(u, v) else {
+                    ok = false;
+                    break 'part;
+                };
+                let p = patch.at(u, v);
+                grid.push(MeshVertex { x: p.x, y: p.y, rgba });
+            }
+        }
+        if !ok {
+            continue;
+        }
+        for j in 0..k {
+            for i in 0..k {
+                let at = |ii: usize, jj: usize| grid.get(jj * (k + 1) + ii).copied();
+                let (Some(v00), Some(v10), Some(v01), Some(v11)) =
+                    (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1))
+                else {
+                    continue;
+                };
+                let q = [v00, v10, v01, v11];
+                if q.iter().all(|p| p.x < -1.0)
+                    || q.iter().all(|p| p.x > w as f64 + 1.0)
+                    || q.iter().all(|p| p.y < -1.0)
+                    || q.iter().all(|p| p.y > h as f64 + 1.0)
+                {
+                    continue;
+                }
+                tris.push([v00, v10, v11]);
+                tris.push([v00, v11, v01]);
+                if tris.len() >= MESH_TRIANGLE_BATCH {
+                    paint(tris);
+                    tris.clear();
+                }
+            }
+        }
     }
 }
 
@@ -8973,6 +9637,35 @@ pub fn render_fill_image_in(fill: &Fill, path: &BezPath, dpi: f64) -> Option<Pix
     Some(pixmap)
 }
 
+/// The largest side, in pixels, of the block a two-colour pattern bakes
+/// and repeats; a larger block is painted straight onto the target
+/// (#5918).
+const PATTERN_TWO_COLOR_SIDE: f64 = 1024.0;
+/// The same for a vector pattern's block and a procedural fill's tile.
+const PATTERN_VECTOR_SIDE: f64 = 2048.0;
+/// The most tile copies painted straight onto the target for one
+/// object; past it the baked block is used.
+const PATTERN_DIRECT_COPIES: i64 = 4096;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests turn the straight painting of large tiles off to compare
+    /// it with the baked block.
+    static DIRECT_PATTERNS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether large tiles are painted straight onto the target (#5918).
+fn direct_patterns_on() -> bool {
+    #[cfg(test)]
+    {
+        DIRECT_PATTERNS.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
 /// Whether a tile copy drawn with `t` (tile mm to block pixels) reaches a
 /// `tw` by `th` pixmap at all: its corners' box meets the pixmap.
 fn copy_shows(t: Affine, tile: Rect, tw: u32, th: u32) -> bool {
@@ -9212,6 +9905,139 @@ pub fn render_page_export_image_aa(
             ..RenderOptions::default()
         },
     )
+}
+
+/// Options > Display > Supersample exported pictures (#5925): 1 (off) at
+/// first, or 2 or 4. Raster exports draw the page that many times larger
+/// each way and reduce it back ([`render_page_export_image_ss`]).
+static EXPORT_SUPERSAMPLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// Set how many times larger each way raster exports are drawn (1, 2 or
+/// 4; anything else counts as the nearest of them).
+pub fn set_export_supersample(k: u32) {
+    let k = match k {
+        0 | 1 => 1,
+        2 | 3 => 2,
+        _ => 4,
+    };
+    EXPORT_SUPERSAMPLE.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times larger each way raster exports are drawn.
+pub fn export_supersample() -> u32 {
+    EXPORT_SUPERSAMPLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [`render_page`] through `opts`, drawn `k` times larger each way and
+/// reduced back to `opts`' size (supersampling, #5925); the usual way
+/// for a `k` of 1 or a picture too large to enlarge.
+pub fn render_page_ss(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    k: u32,
+) -> Option<Pixmap> {
+    match supersampled_fit((opts.width, opts.height, opts.view), k) {
+        Some((w, h, view)) => reduce_by(
+            &render_page(
+                doc,
+                page,
+                &RenderOptions {
+                    width: w,
+                    height: h,
+                    view,
+                    ..opts.clone()
+                },
+            )?,
+            k,
+        ),
+        None => render_page(doc, page, opts),
+    }
+}
+
+/// `fit` (a picture's width, height and view) drawn `k` times larger
+/// each way, for supersampling (#5925): `None` when that is past
+/// [`MAX_PIXELS`] or `k` is 1 or less.
+pub fn supersampled_fit(
+    (w, h, view): (u32, u32, ViewTransform),
+    k: u32,
+) -> Option<(u32, u32, ViewTransform)> {
+    if k <= 1 {
+        return None;
+    }
+    let (kw, kh) = (w.checked_mul(k)?, h.checked_mul(k)?);
+    if u64::from(kw) * u64::from(kh) > MAX_PIXELS {
+        return None;
+    }
+    let kf = f64::from(k);
+    Some((
+        kw,
+        kh,
+        ViewTransform {
+            zoom: view.zoom * kf,
+            origin_x: view.origin_x * kf,
+            origin_y: view.origin_y * kf,
+            stretch_y: view.stretch_y,
+        },
+    ))
+}
+
+/// `big` made `k` times smaller each way, each pixel the mean of the
+/// `k` x `k` it covers (premultiplied, so edges blend as coverage does):
+/// the last step of supersampling (#5925). `None` for a `k` of nothing
+/// or a picture smaller than `k`.
+pub fn reduce_by(big: &Pixmap, k: u32) -> Option<Pixmap> {
+    if k == 0 {
+        return None;
+    }
+    let (w, h) = (big.width() / k, big.height() / k);
+    let mut out = Pixmap::new(w, h)?;
+    let (bw, k) = (big.width() as usize, k as usize);
+    let from = big.data();
+    let n = (k * k) as u32;
+    let to = out.data_mut();
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let mut acc = [0u32; 4];
+            for dy in 0..k {
+                let row = (y * k + dy) * bw;
+                for dx in 0..k {
+                    let at = (row + x * k + dx) * 4;
+                    for c in 0..4 {
+                        acc[c] += u32::from(from[at + c]);
+                    }
+                }
+            }
+            let px = &mut to[(y * w as usize + x) * 4..(y * w as usize + x) * 4 + 4];
+            for c in 0..4 {
+                px[c] = ((acc[c] + n / 2) / n) as u8;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// [`render_page_export_image_aa`] drawn `k` times larger each way and
+/// reduced back (supersampling, #5925): objects that meet edge to edge
+/// leave no pale seam, each edge pixel the true share of what covers it.
+/// The usual way for a `k` of 1 or a picture too large to enlarge.
+pub fn render_page_export_image_ss(
+    doc: &Document,
+    page: PageId,
+    dpi: f64,
+    anti_alias: bool,
+    k: u32,
+) -> Option<Pixmap> {
+    let p = doc.page(page).ok()?;
+    let fit = ViewTransform::whole_page(p.size.width, p.size.height, dpi / 25.4);
+    let opts = RenderOptions {
+        anti_alias,
+        ..RenderOptions::default()
+    };
+    match supersampled_fit(fit, k) {
+        Some(big) => reduce_by(&page_image_in(doc, page, big, &opts)?, k),
+        None => page_image_in(doc, page, fit, &opts),
+    }
 }
 
 /// `page` drawn `w` by `h` pixels through `view`, on white.
@@ -9567,6 +10393,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// The size a picture is resampled to when fine resampling is on
+    /// (#5924): only drawn smaller than its pixels on both sides.
+    #[test]
+    fn a_reduced_picture_is_resampled_to_its_size_drawn() {
+        let m = Affine::new([0.25, 0.0, 0.0, -0.5, 10.0, 10.0]);
+        assert_eq!(reduced_size(m, 400.0, 100.0), Some((100, 50)));
+        let turned = Affine::rotate(0.5) * Affine::scale(0.5);
+        assert_eq!(reduced_size(turned, 100.0, 100.0), Some((50, 50)));
+        assert_eq!(reduced_size(Affine::scale(2.0), 10.0, 10.0), None);
+        assert_eq!(reduced_size(Affine::scale_non_uniform(0.5, 1.5), 10.0, 10.0), None);
+        assert_eq!(reduced_size(Affine::scale(0.001), 10.0, 10.0), Some((1, 1)));
+    }
     use tracedraw_core::document::{Shape, ShapeKind};
     use tracedraw_core::{
         Fountain, FountainKind, Pattern, PatternTile, Stop, Texture, TextureKind,
@@ -9861,6 +10700,49 @@ mod tests {
         }
     }
 
+    /// Supersampled exports (#5925): two black rectangles meeting in the
+    /// middle of a pixel leave a grey seam there when drawn once (each
+    /// covers half of it, and half over half lets white through); drawn
+    /// four times larger and reduced back, the pixel is black.
+    #[test]
+    fn supersampling_closes_the_seam_between_shapes_that_meet() {
+        let rect = |id: u64, x0: f64, x1: f64| {
+            let mut s = Shape::new(
+                ShapeId(id),
+                ShapeKind::Rect {
+                    rect: Rect::new(x0, 10.0, x1, 90.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(0, 0, 0));
+            s.stroke = None;
+            s
+        };
+        let (doc, page) = doc_with(vec![rect(1, 10.0, 50.5), rect(2, 50.5, 90.0)]);
+        let once = render_page_export_image_ss(&doc, page, 25.4, true, 1).expect("page");
+        let four = render_page_export_image_ss(&doc, page, 25.4, true, 4).expect("page");
+        assert_eq!((once.width(), once.height()), (four.width(), four.height()));
+        let seam = |pm: &Pixmap| px(pm, 50, 50).0;
+        assert!(seam(&once) > 30, "{}", seam(&once));
+        assert!(seam(&four) < 10, "{}", seam(&four));
+        // Inside and outside alike either way.
+        assert_eq!(px(&four, 30, 50), (0, 0, 0));
+        assert_eq!(px(&four, 95, 50), (255, 255, 255));
+        // The fit made four times larger, and its reduction back.
+        let fit = ViewTransform::whole_page(100.0, 100.0, 1.0);
+        let (w, h, v) = supersampled_fit(fit, 4).expect("larger");
+        assert_eq!((w, h), (400, 400));
+        assert!((v.zoom - 4.0 * fit.2.zoom).abs() < 1e-9);
+        assert!(supersampled_fit(fit, 1).is_none());
+        assert!(supersampled_fit((1 << 16, 1 << 16, fit.2), 2).is_none());
+        let mut big = Pixmap::new(4, 2).expect("pixmap");
+        big.data_mut()[..8].copy_from_slice(&[255, 255, 255, 255, 0, 0, 0, 255]);
+        let small = reduce_by(&big, 2).expect("reduced");
+        assert_eq!((small.width(), small.height()), (2, 1));
+        assert_eq!(&small.data()[..4], &[64, 64, 64, 128]);
+    }
+
     fn doc_with(shapes: Vec<Shape>) -> (Document, PageId) {
         let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
         let page = doc.pages[0].id;
@@ -9922,6 +10804,49 @@ mod tests {
         assert_eq!(at(&warped, 60.0, 66.0), (0, 0, 255));
         assert_eq!(at(&warped, 8.0, 23.0), (255, 0, 0));
         assert_eq!(at(&warped, 92.0, 23.0), (0, 0, 255));
+    }
+
+    /// #5921: a shadow's blur wider than the reach follows the blur at
+    /// the picture's own pixels. For an export it is that blur, byte for
+    /// byte; on screen, on the smaller copy, within a level of it, the
+    /// tail fading without bands: the copy held 8 bits a channel and its
+    /// levels came back as steps as wide as its pixels.
+    #[test]
+    fn a_wide_shadow_blur_fades_like_the_blur_at_full_size() {
+        let edge = || {
+            let mut pm = Pixmap::new(900, 24).unwrap();
+            for (i, px) in pm.pixels_mut().iter_mut().enumerate() {
+                if i % 900 < 450 {
+                    *px = tiny_skia::ColorU8::from_rgba(255, 255, 255, 255).premultiply();
+                }
+            }
+            pm
+        };
+        let radius = 236;
+        let mut exact = edge();
+        box_blur_passes(&mut exact, radius, 3);
+        let alpha = |pm: &Pixmap| -> Vec<i32> {
+            (0..900).map(|x| i32::from(pm.pixel(x, 12).unwrap().alpha())).collect()
+        };
+        let want = alpha(&exact);
+        let mut export = edge();
+        {
+            let _off = accel::on_screen(false);
+            wide_box_blur(&mut export, radius, 3);
+        }
+        assert_eq!(export.data(), exact.data(), "an export blurs at full size");
+        let mut screen = edge();
+        {
+            let _on = accel::on_screen(true);
+            wide_box_blur(&mut screen, radius, 3);
+        }
+        let got = alpha(&screen);
+        let worst = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).max().unwrap();
+        assert!(worst <= 1, "{worst} levels off the full size blur");
+        // Down the tail every pixel steps by two levels at most, never back.
+        for pair in got.windows(2) {
+            assert!(pair[1] <= pair[0] && pair[0] - pair[1] <= 2, "{pair:?}");
+        }
     }
 
     /// #4666: the blur keeps the amount of colour and coverage: a white
@@ -11622,6 +12547,39 @@ mod tests {
         assert_eq!(px(&pm, 12, 60), (0, 0, 0), "the outline, past the frame");
     }
 
+    /// A clip frame bent by a live warp cuts its contents to its outline
+    /// as bent, and its box takes the warp in (#5999: an enveloped text
+    /// frame showed its contents in the letters before the envelope).
+    #[test]
+    fn a_warped_clip_frame_cuts_its_contents_as_drawn() {
+        let mut frame = rect(1, Rect::new(20.0, 20.0, 60.0, 60.0), Color::rgb8(0, 0, 255));
+        frame.effects.push(tracedraw_core::live::Effect::Perspective {
+            corners: [
+                Point::new(20.0, 20.0),
+                Point::new(80.0, 20.0),
+                Point::new(80.0, 60.0),
+                Point::new(20.0, 60.0),
+            ],
+        });
+        let content = rect(2, Rect::new(0.0, 0.0, 100.0, 100.0), Color::rgb8(255, 0, 0));
+        let clip = Shape::new(
+            ShapeId(3),
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![content],
+            },
+        );
+        let b = clip.visual_bounds();
+        assert!((b.x1 - 80.0).abs() < 1e-6 && (b.x0 - 20.0).abs() < 1e-6, "{b:?}");
+        let (doc, page) = doc_with(vec![clip]);
+        let pm = render_page_image_with(&doc, page, 25.4, &RenderOptions::default()).unwrap();
+        // Page y 40 is row 60 of the 100 px picture.
+        assert_eq!(px(&pm, 40, 60), (255, 0, 0), "inside the frame as it was");
+        assert_eq!(px(&pm, 70, 60), (255, 0, 0), "inside the frame as bent");
+        assert_eq!(px(&pm, 90, 60), (255, 255, 255), "outside it");
+        assert_eq!(px(&pm, 40, 90), (255, 255, 255), "outside it");
+    }
+
     /// A picture in the Wireframe view shows what it holds, pale and in
     /// greys, inside its hairline (#4642); one whose pixels cannot be
     /// read is a grey box crossed corner to corner (#2146).
@@ -11727,6 +12685,39 @@ mod tests {
         let (left, right) = (px(&pm, 2, 50).0, px(&pm, 18, 50).0);
         assert!(left.abs_diff(right) > 30 && left.max(right) < 255, "{left} {right}");
         assert_eq!(px(&pm, 25, 50), (255, 255, 255));
+    }
+
+    /// #6144: a blurred object with a merge mode (a uniform transparency
+    /// in another mode than Normal) stays blurred, its edge soft, and
+    /// mixes with what lies beneath in that mode.
+    #[test]
+    fn a_merge_mode_keeps_the_objects_blur() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let drawn = |merge: MergeMode| {
+            let white = rect(1, Rect::new(0.0, 0.0, 100.0, 100.0), Color::WHITE);
+            let bottom = rect(2, Rect::new(10.0, 10.0, 90.0, 90.0), Color::rgb8(20, 60, 20));
+            let mut top = rect(3, Rect::new(30.0, 30.0, 70.0, 70.0), Color::rgb8(150, 220, 150));
+            top.effects.push(Effect::GaussianBlur {
+                radius: 2.0,
+                pins: Vec::new(),
+            });
+            top.effects.push(Effect::Transparency {
+                mask: Fill::Solid(Color::rgb8(128, 128, 128)),
+                merge,
+                target: 2,
+            });
+            let (doc, page) = doc_with(vec![white, bottom, top]);
+            render_page_image(&doc, page, 25.4).unwrap()
+        };
+        let add = drawn(MergeMode::Add);
+        // Soft: the pixels just outside and just inside the edge are
+        // between the backdrop and the middle.
+        let (out, inn, mid) = (px(&add, 29, 50).1, px(&add, 31, 50).1, px(&add, 50, 50).1);
+        assert!(60 < out && out < inn && inn < mid, "{out} {inn} {mid}");
+        // Each mode mixes its own way.
+        let multiply = drawn(MergeMode::Multiply);
+        assert!(px(&multiply, 50, 50).1 < 60, "{:?}", px(&multiply, 50, 50));
+        assert_ne!(px(&multiply, 31, 50), px(&add, 31, 50));
     }
 
     /// #3442: a Gaussian blur works on the object and what its blur
@@ -13225,6 +14216,29 @@ mod tests {
         assert!(px(&pm, 960, 540).0 < 40);
     }
 
+    #[test]
+    fn a_huge_mesh_cell_is_cut_finely_where_it_shows() {
+        // One cell 50 000 pixels across, the picture a corner of it: one
+        // grid of 256 left pieces near 200 pixels long (#5923).
+        let m = tracedraw_core::Mesh::new(Rect::new(0.0, 0.0, 10.0, 10.0), 1, 1, Color::BLACK);
+        let (w, h) = (1920usize, 1080usize);
+        let to_raster = Affine::translate((-20_000.0, -20_000.0)) * Affine::scale(5000.0);
+        let (mut total, mut longest, mut biggest) = (0usize, 0.0f64, 0usize);
+        mesh_triangles(&m, to_raster, w, h, |t| {
+            total += t.len();
+            biggest = biggest.max(t.len());
+            for tri in t {
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let d = ((tri[a].x - tri[b].x).powi(2) + (tri[a].y - tri[b].y).powi(2)).sqrt();
+                    longest = longest.max(d);
+                }
+            }
+        });
+        assert!(longest <= 3.0 * MESH_CHORD, "{longest}");
+        assert!(total > 50_000 && total < 1_000_000, "{total}");
+        assert!(biggest <= MESH_TRIANGLE_BATCH + 2, "{biggest}");
+    }
+
     /// Peak memory and time of the zoomed 30 x 30 and 10 x 10 meshes
     /// (`cargo test --release -p tracedraw-render -- --ignored mesh_memory --nocapture`).
     #[test]
@@ -14391,6 +15405,29 @@ mod tests {
         assert!(at(&img, 2, cy) < at(&img, 15, cy));
     }
 
+    /// #5920: a long shape exported at 600 dpi has its shaped fountain
+    /// follow the distance to the edge closely, the ridge down its middle
+    /// sharp: a strip 200 mm long and 10 mm tall, 4724 pixels by 237, had
+    /// its distances on a grid of 384, one cell twelve pixels, and came
+    /// out up to 7.6 levels off them (1.1 now).
+    #[test]
+    fn a_long_shaped_fountain_keeps_its_ridge_at_print_resolution() {
+        use tracedraw_core::geometry::Shape as _;
+        let f = Fountain::two(FountainKind::Shaped, Color::BLACK, Color::WHITE, 0.0);
+        let strip = Rect::new(0.0, 0.0, 200.0, 10.0).to_path(0.01);
+        let img = render_fill_image_in(&Fill::Fountain(f), &strip, 600.0).expect("rendered");
+        let h = f64::from(img.height());
+        let x = img.width() / 2;
+        let mut worst = 0.0f64;
+        for y in 0..img.height() {
+            let d = (f64::from(y) + 0.5).min(h - f64::from(y) - 0.5) / (h / 2.0);
+            let want = 255.0 * d;
+            let got = f64::from(img.pixel(x, y).unwrap().demultiply().red());
+            worst = worst.max((want - got).abs());
+        }
+        assert!(worst <= 3.0, "{worst} levels off the distance");
+    }
+
     #[test]
     fn edge_distance_measures_to_the_nearest_outside_pixel() {
         // A 7 x 5 grid with a 5 x 3 block inside.
@@ -14478,6 +15515,107 @@ mod tests {
         assert!(mid.red() > edge.red() + 60, "{edge:?} {mid:?}");
     }
 
+    /// #5918: tiles larger on screen than their baked picture may be
+    /// (a vector tile of 60 mm at 35 pixels a millimetre: 2100 pixels,
+    /// past 2048; a two-colour block of 30 mm, past 1024) are painted
+    /// straight onto the target. The picture is the baked block's,
+    /// placed the same, but sharp: the baked block, stretched from its
+    /// cap, smeared every edge over a grey pixel or two.
+    #[test]
+    fn tiles_past_their_picture_cap_are_painted_sharp_in_place() {
+        let area = Rect::new(3.0, 3.0, 33.0, 33.0);
+        let dpi = 35.0 * 25.4;
+        // A vector tile of 60 mm: a black square on its lower left
+        // quarter, its edges inside the area.
+        let tile_square = rect(7, Rect::new(0.0, 0.0, 29.37, 29.37), Color::rgb8(0, 0, 0));
+        let mut paper = rect(8, Rect::new(0.0, 0.0, 60.0, 60.0), Color::WHITE);
+        paper.stroke = None;
+        let vector = Fill::Pattern(Pattern::Vector {
+            shapes: vec![paper, tile_square],
+            tile: tracedraw_core::geometry::Size::new(60.0, 60.0),
+            placement: Default::default(),
+        });
+        // A checker turned 15 degrees: a block of 30 mm, 1050 pixels.
+        let turned = tracedraw_core::style::PatternPlacement {
+            rotation: 15.0,
+            ..Default::default()
+        };
+        for fill in [vector, checker(30.0, turned)] {
+            let sharp = render_fill_image(&fill, area, dpi).expect("painted straight");
+            DIRECT_PATTERNS.with(|c| c.set(false));
+            let baked = render_fill_image(&fill, area, dpi).expect("baked");
+            DIRECT_PATTERNS.with(|c| c.set(true));
+            assert_eq!((sharp.width(), sharp.height()), (baked.width(), baked.height()));
+            // The same picture, in the same place.
+            let off = sharp
+                .pixels()
+                .iter()
+                .zip(baked.pixels())
+                .filter(|(a, b)| a.demultiply().red().abs_diff(b.demultiply().red()) > 128)
+                .count();
+            let all = sharp.pixels().len();
+            assert!(off * 200 < all, "{off} of {all} pixels differ: {fill:?}");
+            // Sharper: fewer half-covered pixels on the edges.
+            let (g_sharp, g_baked) = (grey_pixels(&sharp), grey_pixels(&baked));
+            assert!(g_sharp < g_baked, "{g_sharp} grey pixels, baked {g_baked}");
+        }
+    }
+
+    /// Pixels neither near black nor near white.
+    fn grey_pixels(pm: &Pixmap) -> usize {
+        pm.pixels()
+            .iter()
+            .filter(|c| {
+                let r = c.demultiply().red();
+                r > 24 && r < 232
+            })
+            .count()
+    }
+
+    /// #5918: a procedural tile past 2048 pixels on screen is painted
+    /// straight onto the target, from the page origin, at its true size:
+    /// bricks of 60 mm at 35 pixels a millimetre are those baked at half
+    /// that, twice as large. Baked at 35, the tile was held to 2048
+    /// pixels (58.5 mm) and repeated at that size, soft and off place.
+    #[test]
+    fn a_procedural_tile_past_its_picture_cap_keeps_its_size() {
+        use tracedraw_core::{Procedural, ProceduralPattern};
+        let bricks = |size: f64, width: f64| -> Fill {
+            let mut p = Procedural::new(ProceduralPattern::Bricks, Color::rgb8(0, 0, 0));
+            p.params.size_mm = size;
+            p.params.line_width_mm = width;
+            p.background = Some(Color::rgb8(255, 255, 255));
+            Fill::Procedural(p)
+        };
+        let big = render_fill_image(
+            &bricks(60.0, 2.0),
+            Rect::new(3.0, 3.0, 63.0, 35.0),
+            35.0 * 25.4,
+        )
+        .expect("painted straight");
+        let small = render_fill_image(
+            &bricks(60.0, 2.0),
+            Rect::new(3.0, 3.0, 63.0, 35.0),
+            17.5 * 25.4,
+        )
+        .expect("baked, 1050 pixels");
+        assert_eq!((big.width(), big.height()), (2 * small.width(), 2 * small.height()));
+        let mut off = 0usize;
+        for y in 0..small.height() {
+            for x in 0..small.width() {
+                let quad: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .map(|(dx, dy)| u32::from(px(&big, 2 * x + dx, 2 * y + dy).0))
+                    .sum();
+                if (quad / 4).abs_diff(u32::from(px(&small, x, y).0)) > 128 {
+                    off += 1;
+                }
+            }
+        }
+        let all = (small.width() * small.height()) as usize;
+        assert!(off * 200 < all, "{off} of {all} pixels differ");
+    }
+
     #[test]
     fn procedural_fills_work_out_only_the_visible_part() {
         let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
@@ -14530,6 +15668,62 @@ mod tests {
         let deep = render_page(&doc, page, &view(64, 0.0, 100_000.0)).unwrap();
         assert!(t.elapsed().as_secs_f64() < 2.0);
         assert!(deep.pixel(10, 10).unwrap().alpha() == 255);
+    }
+
+    /// A procedural fill wider than one picture (a wide object exported
+    /// at a high resolution) keeps varying past 8192 pixels, worked out in
+    /// pieces that match the same part rendered alone (#5919: the last
+    /// column was stretched over the rest).
+    #[test]
+    fn a_procedural_fill_past_8192_pixels_keeps_varying() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(1000.0, 10.0));
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        let mut s = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 1000.0, 1.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        s.fill = Fill::Texture(Texture {
+            kind: TextureKind::Clouds,
+            color_a: Color::rgb8(0, 0, 0),
+            color_b: Color::rgb8(255, 255, 255),
+            scale: 0.2,
+            seed: 5,
+        });
+        s.stroke = None;
+        doc.layer_mut(layer).unwrap().shapes.push(s);
+        let page = doc.pages[0].id;
+        let view = |w: u32, ox: f64| RenderOptions {
+            width: w,
+            height: 10,
+            view: ViewTransform {
+                zoom: 10.0,
+                origin_x: ox,
+                origin_y: 10.0,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let whole = render_page(&doc, page, &view(10_000, 0.0)).unwrap();
+        let far: std::collections::HashSet<_> = (8300..9900)
+            .step_by(37)
+            .map(|x| whole.pixel(x, 5).unwrap().red())
+            .collect();
+        assert!(far.len() > 3, "{far:?}");
+        let part = render_page(&doc, page, &view(2000, -8000.0)).unwrap();
+        for x in [100u32, 191, 192, 193, 1000, 1999] {
+            for y in [1u32, 5, 9] {
+                let (a, b) = (whole.pixel(x + 8000, y).unwrap(), part.pixel(x, y).unwrap());
+                assert!(
+                    a.red().abs_diff(b.red()) <= 1 && a.alpha().abs_diff(b.alpha()) <= 1,
+                    "{x},{y}: {a:?} {b:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -16438,6 +17632,26 @@ mod culling_tests {
         assert!((120..=135).contains(&alpha(&faded, 20)));
         assert!((120..=135).contains(&alpha(&faded, 50)));
         assert_eq!(alpha(&faded, 80), 255);
+        // #6078: a large picture with the rest hidden is drawn whole,
+        // the page's layers not resolved at all.
+        let big = |v: f32| RenderOptions {
+            width: 800,
+            height: 800,
+            view: ViewTransform {
+                zoom: 8.0,
+                origin_x: 0.0,
+                origin_y: 800.0,
+                stretch_y: 1.0,
+            },
+            ..opts(v)
+        };
+        assert!(render_page_in_bands(&doc, page, &big(0.0), None).is_none());
+        PAINT_RESOLVES.with(|n| n.set(0));
+        let hidden = render_page(&doc, page, &big(0.0)).unwrap();
+        assert_eq!(PAINT_RESOLVES.with(|n| n.get()), 0, "no layers resolved");
+        let at = |pm: &Pixmap, x: u32| pm.pixel(x, 400).unwrap().alpha();
+        assert_eq!(at(&hidden, 160), 0);
+        assert_eq!(at(&hidden, 640), 255);
     }
 }
 
@@ -17566,6 +18780,59 @@ mod band_tests {
             .max()
             .unwrap_or(0);
         assert!(worst <= 2, "bands differ by {worst}");
+    }
+
+    /// #5916: a visitor that puts the picture together from its bands
+    /// gets every row once and no whole picture is made beside it; what
+    /// it puts together is exactly the picture the assembling render
+    /// gives back. A render told to give up gives nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_visitor_puts_the_bands_together_without_a_second_picture() {
+        let (doc, page) = heavy(60);
+        let opts = RenderOptions {
+            width: 900,
+            height: 700,
+            view: ViewTransform {
+                zoom: 3.0,
+                origin_x: 20.0,
+                origin_y: 650.0,
+                stretch_y: 1.0,
+            },
+            anti_alias: true,
+            ..RenderOptions::default()
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let assembled =
+            render_page_progressive(&doc, page, &opts, &cancel, 350, &|_, _| ()).expect("drawn");
+        let row = 900 * 4;
+        let mine = std::sync::Mutex::new((vec![0u8; row * 700], vec![0u32; 700]));
+        let band = |y0: u32, rows: &Pixmap| {
+            let mut m = mine.lock().unwrap();
+            let start = y0 as usize * row;
+            m.0[start..start + rows.data().len()].copy_from_slice(rows.data());
+            for y in y0..y0 + rows.height() {
+                m.1[y as usize] += 1;
+            }
+        };
+        let drawn = render_page_progressive_visited(&doc, page, &opts, &cancel, 350, &band, None)
+            .expect("drawn");
+        let (pixels, seen) = mine.into_inner().unwrap();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        match drawn {
+            Progressive::Bands => {
+                assert!(cores >= 2);
+                assert!(seen.iter().all(|&n| n == 1), "every row once");
+                assert!(pixels == assembled.data(), "the same picture");
+            }
+            Progressive::Whole(pm) => {
+                assert!(cores < 2, "bands are used with several cores");
+                assert!(pm.data() == assembled.data());
+            }
+        }
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(render_page_progressive_visited(&doc, page, &opts, &cancel, 0, &|_, _| (), None)
+            .is_none());
     }
 
     /// A picture handed over a band at a time (#2389): the bands cover
