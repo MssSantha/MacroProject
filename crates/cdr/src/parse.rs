@@ -1598,6 +1598,9 @@ pub(crate) fn parse_document_kept_data(
             "{n} spot colour(s) from colour libraries: the file names them by number only"
         ));
     }
+    if let Some(graphic) = ctx.default_graphic() {
+        doc.defaults.graphic = graphic;
+    }
     doc.symbols.extend(std::mem::take(&mut ctx.symbols));
     doc.metadata.embedded_files = std::mem::take(&mut ctx.embedded_files);
     ctx.report.pages = doc.pages.len();
@@ -2808,6 +2811,44 @@ impl<'a> Ctx<'a> {
             );
             self.styles.insert(id, rec);
         }
+    }
+
+    /// The fill and outline new graphics get, from the file's default
+    /// graphic style: the first style of fill and outline alone with no
+    /// parent (#6296: a .cdr opened with the built-in defaults whatever
+    /// it held). `None` when there is no such style, when its fill or
+    /// outline is not in the file, when it holds neither a fill nor an
+    /// outline (files written before kept none), or when it holds the
+    /// built-in defaults (which then stay as they are, following the
+    /// drawing's colour mode).
+    fn default_graphic(&self) -> Option<tracedraw_core::document::DefaultProperties> {
+        let (_, rec) = self
+            .styles
+            .iter()
+            .filter(|(_, r)| r.sections == 1 && r.parent == 0)
+            .min_by_key(|(id, _)| **id)?;
+        let fill = self.fills.get(&rec.style.fill_id?)?.fill.clone();
+        let stroke = self.outlines.get(&rec.style.outl_id?)?.stroke.clone();
+        // No fill and no outline is what files written before kept
+        // (#6296), whatever their defaults were.
+        if matches!(fill, Fill::None) && stroke.is_none() {
+            return None;
+        }
+        let read = tracedraw_core::document::DefaultProperties {
+            fill: fill.clone(),
+            stroke: stroke.clone(),
+            follow: None,
+        };
+        if crate::write::built_in_graphic_defaults(&read) {
+            return None;
+        }
+        Some(tracedraw_core::document::DefaultProperties {
+            fill,
+            stroke,
+            // The colours as the file gives them, not turned to the
+            // drawing's black.
+            follow: Some(tracedraw_core::document::FollowBlack::default()),
+        })
     }
 
     /// Properties of a style and its ancestors, nearest first.

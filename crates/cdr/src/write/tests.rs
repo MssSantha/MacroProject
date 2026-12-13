@@ -1626,6 +1626,7 @@ fn the_style_table_numbers_its_entries_once_and_styles_name_them() {
         text_fill: 7,
         graphic_fill: 8,
         outline: 9,
+        graphic_outline: 9,
         font: 3,
         font_flags: 0x40,
         formats: Vec::new(),
@@ -4914,6 +4915,7 @@ fn a_version_8_style_table_with_set11_is_read() {
         text_fill: 1,
         graphic_fill: 2,
         outline: 3,
+        graphic_outline: 3,
         font: 1,
         font_flags: 0x40,
         formats: Vec::new(),
@@ -4940,6 +4942,7 @@ fn version_8_style_tables_have_no_set11() {
         text_fill: 1,
         graphic_fill: 2,
         outline: 3,
+        graphic_outline: 3,
         font: 1,
         font_flags: 0x40,
         formats: Vec::new(),
@@ -12199,4 +12202,39 @@ fn a_fountain_with_clear_colours_holds_their_alphas_in_its_record() {
         f.stops[1].opacity = 1.0;
     }
     assert!(block(&document_to_cdr_version(&doc, 23)).is_none());
+}
+
+/// #6296: the drawing's fill and outline for new graphics are kept in the
+/// file's default graphic style and read back from it, in every version;
+/// a drawing with the built-in defaults reads back with them untouched,
+/// still following the drawing's colour mode.
+#[test]
+fn the_defaults_for_new_graphics_survive_saving() {
+    let mut doc = doc_with(Vec::new());
+    doc.defaults.graphic.fill = Fill::Solid(Color::rgb8(0, 0, 0));
+    let mut st = Stroke::new(Color::rgb8(0, 160, 0), 0.5);
+    st.scale_with_object = false;
+    doc.defaults.graphic.stroke = Some(st);
+    for v in versions() {
+        let (back, _) = crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let g = &back.defaults.graphic;
+        assert_eq!(g.fill, Fill::Solid(Color::rgb8(0, 0, 0)), "{v}");
+        let s = g.stroke.as_ref().expect("an outline");
+        assert_eq!(s.color, Color::rgb8(0, 160, 0), "{v}");
+        assert!((s.width - 0.5).abs() < 1e-3, "{v}: {}", s.width);
+    }
+    // An RGB black outline (an RGB drawing's) stays RGB.
+    let mut rgb = doc_with(Vec::new());
+    rgb.defaults.graphic.stroke = Some(Stroke::new(Color::rgb8(0, 0, 0), 0.2));
+    rgb.defaults.graphic.stroke.as_mut().unwrap().scale_with_object = false;
+    for v in versions() {
+        let (back, _) = crate::open_bytes(&document_to_cdr_version(&rgb, v), "back").expect("reads back");
+        let s = back.defaults.graphic.stroke.as_ref().expect("an outline");
+        assert_eq!(s.color, Color::rgb8(0, 0, 0), "{v}");
+    }
+    let plain = doc_with(Vec::new());
+    for v in versions() {
+        let (back, _) = crate::open_bytes(&document_to_cdr_version(&plain, v), "back").expect("reads back");
+        assert_eq!(back.defaults.graphic, plain.defaults.graphic, "{v}");
+    }
 }

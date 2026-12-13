@@ -3224,6 +3224,9 @@ struct StyleUses {
     text_fill: u32,
     graphic_fill: u32,
     outline: u32,
+    /// The graphic style's outline: the drawing's default outline for new
+    /// graphics, as its fill is their default fill (#6296).
+    graphic_outline: u32,
     font: u16,
     /// The style flags of the face of `font` the styles name: the flags
     /// of its first `font` record (0x40 where the regular face is used
@@ -3265,6 +3268,23 @@ const DECORATION_LINES: [(i32, i32); 12] = [
     (287_878, 45_455),
 ];
 
+/// Whether `g` holds the built-in defaults for new graphics (no fill, the
+/// 0.2 mm outline in 100 % K), within a rounding of the width (#6296).
+/// Another black, an RGB one, is kept as the user's: a drawing opened
+/// with the built-in defaults gets the CMYK one.
+pub(crate) fn built_in_graphic_defaults(g: &tracedraw_core::document::DefaultProperties) -> bool {
+    let built_in = tracedraw_core::document::ObjectDefaults::default().graphic;
+    let (Some(s), Some(b)) = (g.stroke.as_ref(), built_in.stroke.as_ref()) else {
+        return false;
+    };
+    matches!(g.fill, Fill::None)
+        && (s.width - b.width).abs() < 1e-6
+        && Stroke {
+            width: b.width,
+            ..s.clone()
+        } == *b
+}
+
 /// `stlt`: the style table. Its tables (fills, outlines, fonts,
 /// alignments, spacings, character settings, then empty tab, bullet,
 /// indent, hyphenation and drop cap tables, and from version 9 one set11
@@ -3286,6 +3306,13 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
     let (text_fill, graphic_fill) = (id(), id());
     let format_fills: Vec<u32> = uses.formats.iter().map(|_| id()).collect();
     let outline = id();
+    // A second outline entry only where the graphic style's outline is
+    // another record than the text styles' (#6296).
+    let graphic_outline = if uses.graphic_outline == uses.outline {
+        outline
+    } else {
+        id()
+    };
     let font = id();
     let format_fonts: Vec<u32> = uses.formats.iter().map(|_| id()).collect();
     let aligns: Vec<u32> = STYLE_ALIGNS.iter().map(|_| id()).collect();
@@ -3314,7 +3341,12 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
         }
     }
     // Outlines: id, 4 unknown, the outline record.
-    t.u32(1).u32(outline).u32(0).u32(uses.outline);
+    if graphic_outline == outline {
+        t.u32(1).u32(outline).u32(0).u32(uses.outline);
+    } else {
+        t.u32(2).u32(outline).u32(0).u32(uses.outline);
+        t.u32(graphic_outline).u32(0).u32(uses.graphic_outline);
+    }
     // Fonts: id, a mask (0, 0xffff, 1 before 10; 0, 0xffff three times
     // and 1 after), then the font, size and style of the three scripts
     // (Latin, Asian, other), all in the one font: font id u16 and
@@ -3406,7 +3438,7 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
     }
     t.u32(1).u32(GRAPHIC_STYLE_ID).u32(0).zeros(8);
     name(&mut t, "Default Graphic");
-    t.u32(graphic_fill).u32(outline);
+    t.u32(graphic_fill).u32(graphic_outline);
     for (i, (f, (fill, font))) in uses.formats.iter().zip(&format_entries).enumerate() {
         let label = format!("Text {}", i + 1);
         t.u32(2)
@@ -5414,11 +5446,23 @@ impl<'a> Writer<'a> {
             docl.push(list(b"fntt", fonts));
         }
         // Every object refers to a fill and an outline, and the styles to
-        // the fills of text (black) and graphics (none) and to no outline.
+        // the fills of text (black), no outline for text, and for graphics
+        // the drawing's defaults for new objects, which the file keeps in
+        // its default graphic style (#6296: they were lost, a .cdr opened
+        // with the built-in ones).
+        // The built-in defaults are written as before (no fill and no
+        // outline, which a reader takes for "none kept").
+        let graphic = &doc.defaults.graphic;
+        let (graphic_fill, graphic_stroke) = if built_in_graphic_defaults(graphic) {
+            (Fill::None, None)
+        } else {
+            (graphic.fill.clone(), graphic.stroke.clone())
+        };
         let uses = StyleUses {
             text_fill: self.fill_id(&Fill::Solid(Color::BLACK)),
-            graphic_fill: self.fill_id(&Fill::None),
+            graphic_fill: self.fill_id(&graphic_fill),
             outline: self.outline_id(None),
+            graphic_outline: self.outline_id(graphic_stroke.as_ref()),
             font: self.fonts.first().map(|(id, _)| *id).unwrap_or(1),
             font_flags: style_face,
             formats: std::mem::take(&mut self.text_formats),
