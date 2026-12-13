@@ -5728,28 +5728,31 @@ impl App {
     /// gave another command or removed (Options > Customization >
     /// Commands) is left alone.
     pub(crate) fn text_view_keys(&mut self, ctx: &egui::Context) {
-        // Alt+arrows scroll the view as on the page, Alt+Shift further,
-        // and the typing cursor stays where it is (#5954).
-        let mut pan = egui::Vec2::ZERO;
-        ctx.input_mut(|i| {
-            i.events.retain(|e| match e {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if modifiers.matches_exact(Modifiers::ALT)
-                    || modifiers.matches_exact(Modifiers::ALT | Modifiers::SHIFT) =>
-                {
-                    let step = arrow_pan(*key, modifiers.shift);
-                    pan += step;
-                    step == egui::Vec2::ZERO
-                }
-                _ => true,
+        // With the option on, Alt+arrows scroll the view as on the page,
+        // Alt+Shift further, and the typing cursor stays where it is; off,
+        // they move the cursor (#5954).
+        if self.settings.alt_arrows_scroll_typing {
+            let mut pan = egui::Vec2::ZERO;
+            ctx.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.matches_exact(Modifiers::ALT)
+                        || modifiers.matches_exact(Modifiers::ALT | Modifiers::SHIFT) =>
+                    {
+                        let step = arrow_pan(*key, modifiers.shift);
+                        pan += step;
+                        step == egui::Vec2::ZERO
+                    }
+                    _ => true,
+                });
             });
-        });
-        if pan != egui::Vec2::ZERO {
-            self.view.pan(pan);
+            if pan != egui::Vec2::ZERO {
+                self.view.pan(pan);
+            }
         }
         let keys = [
             (Key::F2, Modifiers::SHIFT),
