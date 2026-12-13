@@ -7,6 +7,8 @@ full, row-by-row status.
 ## Unreleased
 
 - Fix: a symbol library (`.csl`) saved as a library, not as a drawing, opens and imports: its symbols show in the Symbols panel. Its file header differs from a drawing's, so it was refused as not a `.cdr` file and nothing happened (#3207).
+- .cdr import: paragraph text placed inside an object (speech balloons) keeps its lines inside the object's outline, off its tail and round corners, as it opens in the program that made the file; it was laid out in the object's whole box and ran over the tail (discussion #5749).
+- Paragraph text: a word breaks after its hyphen (ANTI-|ADBLOCK) and at a soft hyphen, which then shows a hyphen at the end of the line; words broke only at spaces, so text with soft hyphens from imported files ran long or left short lines (discussion #5749).
 
 ## 0.60.2 (2026-12-13)
 
