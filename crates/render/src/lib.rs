@@ -2150,11 +2150,22 @@ fn render_page_whole_layers(
             &resolved[..]
         }
     };
+    // A plain picture on top that covers the whole target opaquely: what
+    // lies beneath it cannot show, so drawing starts with it (#4446).
+    // Looked for before the paper is laid: on the paper every pixel is
+    // opaque, so a see-through picture zoomed in until it filled the
+    // window hid the objects beneath it, its clear parts showing white
+    // (#6258).
+    let cut = if rest_hidden {
+        None
+    } else {
+        covering_picture(&mut r, layers, opts)
+    };
     // White paper under the objects, for merge modes to mix with (#4787).
     // It stays a pixel inside the page's edge: the window draws its own
     // paper and the page border just outside it, and paper that reached
     // a pixel past the edge covered the border's left side (#5061).
-    if opts.paper && !rest_hidden {
+    if opts.paper && !rest_hidden && cut.is_none() {
         let at = paper_pixels(screen.transform_rect_bbox(page.rect()));
         if let Some(rect) = tiny_skia::Rect::from_ltrb(at.x0 as f32, at.y0 as f32, at.x1 as f32, at.y1 as f32) {
             let mut paint = tiny_skia::Paint::default();
@@ -2163,13 +2174,6 @@ fn render_page_whole_layers(
             r.pixmap.fill_rect(rect, &paint, Transform::identity(), None);
         }
     }
-    // A plain picture on top that covers the whole target opaquely: what
-    // lies beneath it cannot show, so drawing starts with it (#4446).
-    let cut = if rest_hidden {
-        None
-    } else {
-        covering_picture(&mut r, layers, opts)
-    };
     // A frame of a live drag: what lies beneath the first moved object,
     // kept by an earlier frame of the same drag, and drawing starts at
     // that object (#4482, #4518); or, first, kept as this frame reaches
@@ -18918,6 +18922,61 @@ mod band_tests {
         let (doc, page) = page_of(small);
         let (_, cuts) = draw(&doc, page);
         assert_eq!(cuts, 0);
+    }
+
+    /// #6258: zoomed in until a see-through picture fills the window, on
+    /// the page's white paper, the yellow rectangle beneath it still shows
+    /// through its clear pixels; the paper made every pixel opaque, so the
+    /// picture was taken for one that hides everything beneath it.
+    #[test]
+    fn a_see_through_picture_filling_the_window_on_the_paper_shows_what_is_beneath() {
+        let mut pm = Pixmap::new(64, 64).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(200, 0, 0, 255));
+        for p in &mut pm.pixels_mut()[..64 * 32] {
+            *p = tiny_skia::PremultipliedColorU8::TRANSPARENT;
+        }
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+        let page = doc.pages[0].id;
+        let mut under = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        under.fill = Fill::Solid(Color::rgb8(250, 210, 0));
+        doc.pages[0].layers[0].shapes = vec![under, picture(2, &pm, Rect::new(0.0, 0.0, 100.0, 100.0))];
+        // 40 x 40 pixels at zoom 4 in the middle of the page: all of the
+        // window inside the picture and inside the paper.
+        let opts = RenderOptions {
+            width: 40,
+            height: 40,
+            view: ViewTransform {
+                zoom: 4.0,
+                origin_x: -180.0,
+                origin_y: 220.0,
+                stretch_y: 1.0,
+            },
+            paper: true,
+            ..RenderOptions::default()
+        };
+        COVER_CUTS.with(|n| n.set(0));
+        let px = render_page_whole_in(&doc, page, &opts, None, None).expect("drawn");
+        assert_eq!(COVER_CUTS.with(|n| n.get()), 0, "not taken for a covering picture");
+        let colours: Vec<_> = px.pixels().iter().map(|p| p.demultiply()).collect();
+        assert!(
+            colours.iter().any(|c| c.red() > 240 && c.green() > 190 && c.blue() < 20),
+            "the yellow shows through the clear half"
+        );
+        assert!(
+            colours.iter().any(|c| c.red() > 190 && c.green() < 20),
+            "the picture's red half is there"
+        );
+        assert!(
+            !colours.iter().any(|c| c.red() > 245 && c.green() > 245 && c.blue() > 245),
+            "no white paper shows"
+        );
     }
 
     /// #4594: the bands of one render share the page's layers resolved
