@@ -827,7 +827,12 @@ mod tests {
     /// only be set with the arrows.
     #[test]
     fn a_click_in_a_table_option_field_keeps_the_menu_open() {
-        crate::i18n::set_language("en");
+        for language in ["en", "ru"] {
+            crate::i18n::with_thread_language(language, check_table_options_popup);
+        }
+    }
+
+    fn check_table_options_popup() {
         let mut app = App::headless();
         app.tool = crate::tools::Tool::Pick;
         let mut t = Table::new(Rect::new(0.0, 0.0, 40.0, 20.0), 2, 2, None);
@@ -838,7 +843,7 @@ mod tests {
         let id = app.new_shape(ShapeKind::Table(t)).unwrap();
         app.select(vec![id]);
         let ctx = crate::theme::ui_context();
-        let mut texts_of = |app: &mut App, events: Vec<egui::Event>| {
+        let texts_of = |app: &mut App, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))),
                 events,
@@ -865,13 +870,19 @@ mod tests {
             };
             vec![egui::Event::PointerMoved(p), button(true), button(false)]
         };
+        let options_label = tr("table.options");
+        let radius_label = tr("table.round_radius");
         let texts = texts_of(&mut app, vec![]);
-        let (_, p, sz) = texts.iter().find(|t| t.0 == "Options").cloned().expect("Options");
+        let (_, p, sz) = texts
+            .iter()
+            .find(|t| t.0 == options_label)
+            .cloned()
+            .expect("the localized Options button");
         texts_of(&mut app, click(p + sz / 2.0));
         let texts = texts_of(&mut app, vec![]);
         let (_, rp, rsz) = texts
             .iter()
-            .find(|t| t.0.starts_with("Radius"))
+            .find(|t| t.0 == radius_label)
             .cloned()
             .expect("the menu is open");
         let field = texts
@@ -883,11 +894,17 @@ mod tests {
         texts_of(&mut app, click(field));
         for _ in 0..2 {
             let after = texts_of(&mut app, vec![]);
-            assert!(after.iter().any(|t| t.0.starts_with("Radius")), "the menu stays open");
+            assert!(
+                after.iter().any(|t| t.0 == radius_label),
+                "the menu stays open"
+            );
         }
         // A click away from it closes it.
         texts_of(&mut app, click(egui::pos2(1500.0, 850.0)));
         let after = texts_of(&mut app, vec![]);
-        assert!(!after.iter().any(|t| t.0.starts_with("Radius")), "closed by a click outside");
+        assert!(
+            !after.iter().any(|t| t.0 == radius_label),
+            "closed by a click outside"
+        );
     }
 }
