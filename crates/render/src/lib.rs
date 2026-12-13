@@ -30,6 +30,7 @@ pub fn render_memory_headroom() -> Option<usize> {
     render_memory::headroom()
 }
 
+use std::borrow::Cow;
 use tiny_skia::{
     Color as SkColor, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint,
     Path as SkPath, PathBuilder, Pixmap, RadialGradient, SpreadMode, Stroke as SkStroke,
@@ -3459,7 +3460,7 @@ impl Renderer<'_> {
         }
         #[cfg(test)]
         PATHS_DRAWN.with(|n| n.set(n.get() + 1));
-        let page_path = transform * local.as_ref();
+        let page_path = outline_in_page_space(local, transform);
         // Long curves drawn as coarser straight pieces in the quick
         // pictures of a moving view, when Options asks (#4925).
         let page_path = match (self.flags.draft
@@ -3468,10 +3469,11 @@ impl Renderer<'_> {
             .then(|| quick_curves::simplified(&page_path, self.screen))
             .flatten()
         {
-            Some(quick) => quick,
+            Some(quick) => Cow::Owned(quick),
             None => page_path,
         };
-        let Some(sk) = to_sk_path_in(self.screen, &page_path) else {
+        let page_path = page_path.as_ref();
+        let Some(sk) = to_sk_path_in(self.screen, page_path) else {
             return;
         };
         if self.flags.wireframe {
@@ -3520,7 +3522,7 @@ impl Renderer<'_> {
         // shows (#2027).
         if let Some(sh) = &shape.shadow {
             if !self.flags.wireframe && sh.opacity > 0.0 {
-                self.draw_object_shadow(sh, shape, parent, &page_path);
+                self.draw_object_shadow(sh, shape, parent, page_path);
             }
         }
 
@@ -3528,7 +3530,7 @@ impl Renderer<'_> {
         // and outline do not double up where they overlap.
         // The layer covers only what the object can reach (#1335).
         if opacity < 1.0 {
-            self.draw_in_opacity_layer(shape, parent, opacity, Some(&page_path));
+            self.draw_in_opacity_layer(shape, parent, opacity, Some(page_path));
             return;
         }
 
@@ -3699,12 +3701,12 @@ impl Renderer<'_> {
                 && !matches!(shape.fill, Fill::None)
             {
                 // Only the closed subpaths of a curve get the fill.
-                let closed = closed_subpaths(&page_path);
+                let closed = closed_subpaths(page_path);
                 if let Some(sk_fill) = to_sk_path_in(self.screen, &closed) {
                     self.draw_fill_of(&shape.fill, &closed, &sk_fill, rule, blend, transform);
                 }
             } else {
-                self.draw_fill_of(&shape.fill, &page_path, &sk, rule, blend, transform);
+                self.draw_fill_of(&shape.fill, page_path, &sk, rule, blend, transform);
             }
         }
         if let Some(stroke) = &shape.stroke {
@@ -3713,7 +3715,7 @@ impl Renderer<'_> {
             // joins as overlapping contours, whose outlines crossed inside
             // the letters (#4379).
             let merged = (!self.flags.wireframe)
-                .then(|| text_stroke_outline(&shape.kind, &page_path))
+                .then(|| text_stroke_outline(&shape.kind, page_path))
                 .flatten()
                 .and_then(|m| to_sk_path_in(self.screen, &m).map(|k| (m, k)));
             // The object's own path when its outline follows it, not a
@@ -3724,7 +3726,7 @@ impl Renderer<'_> {
                     merged_paths = m;
                     (&*merged_paths.0, &merged_paths.1)
                 }
-                None => (&page_path, &sk),
+                None => (page_path, &sk),
             };
             let (mut paint, sk_stroke) = self.stroke_paint(stroke, transform);
             paint.blend_mode = self.blend_for(shape.overprint_outline);
@@ -9475,17 +9477,24 @@ const MAX_REACH: f64 = (1u32 << 20) as f64;
 
 /// Only shapes without an already stored path need to make a local outline.
 /// Keep the page-space and screen-space transforms separate for rounding.
-fn render_local_outline<'a>(
-    shape: &'a Shape,
-    bounds: Option<&PageBounds>,
-) -> std::borrow::Cow<'a, BezPath> {
+fn render_local_outline<'a>(shape: &'a Shape, bounds: Option<&PageBounds>) -> Cow<'a, BezPath> {
     match &shape.kind {
-        ShapeKind::Path { path, .. } => std::borrow::Cow::Borrowed(path),
+        ShapeKind::Path { path, .. } => Cow::Borrowed(path),
         ShapeKind::Text { .. } => {
             let key = bounds.and_then(|boxes| boxes.text_key(shape));
-            std::borrow::Cow::Owned(shape.local_path_with_text_key(key))
+            Cow::Owned(shape.local_path_with_text_key(key))
         }
-        _ => std::borrow::Cow::Owned(shape.local_path()),
+        _ => Cow::Owned(shape.local_path()),
+    }
+}
+
+/// Reuse an outline already in page coordinates. The screen transform
+/// is applied later, after any draft simplification.
+fn outline_in_page_space(path: Cow<'_, BezPath>, transform: Affine) -> Cow<'_, BezPath> {
+    if transform == Affine::IDENTITY {
+        path
+    } else {
+        Cow::Owned(transform * path.as_ref())
     }
 }
 
@@ -9503,6 +9512,32 @@ fn render_borrows_the_geometry_of_a_stored_path() {
     assert!(std::ptr::eq(outline.as_ref(), path));
     let t = Affine::translate((3.25, -5.5)) * Affine::rotate(0.37);
     assert_eq!(t * outline.as_ref(), t * shape.local_path());
+}
+
+#[cfg(test)]
+#[test]
+fn a_page_space_outline_keeps_existing_storage_when_already_in_place() {
+    let mut path = BezPath::new();
+    path.move_to((3.0, 4.0));
+    path.curve_to((10.0, -2.0), (19.0, 24.0), (27.0, 16.0));
+    let borrowed = outline_in_page_space(Cow::Borrowed(&path), Affine::IDENTITY);
+    assert!(std::ptr::eq(borrowed.as_ref(), &path));
+
+    let owned = path.clone();
+    let storage = owned.elements().as_ptr();
+    let owned = outline_in_page_space(Cow::Owned(owned), Affine::IDENTITY);
+    assert!(matches!(owned, Cow::Owned(_)));
+    assert_eq!(owned.elements().as_ptr(), storage);
+
+    for transform in [
+        Affine::translate((3.25, -5.5)),
+        Affine::scale_non_uniform(2.0, 0.5),
+        Affine::rotate(0.37),
+    ] {
+        let moved = outline_in_page_space(Cow::Borrowed(&path), transform);
+        assert!(matches!(moved, Cow::Owned(_)));
+        assert_eq!(moved.as_ref(), &(transform * &path));
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -11228,6 +11263,70 @@ mod tests {
             doc.layer_mut(layer).unwrap().shapes.push(s);
         }
         (doc, page)
+    }
+
+    #[test]
+    fn curves_in_a_transformed_group_match_page_space_curves_in_full_and_draft_renders() {
+        let mut path = BezPath::new();
+        path.move_to((8.0, 40.0));
+        for i in 0..64 {
+            let x = 8.0 + f64::from(i);
+            let y = if i % 2 == 0 { 48.0 } else { 32.0 };
+            path.curve_to((x + 0.25, y), (x + 0.75, y), (x + 1.0, 40.0));
+        }
+        path.line_to((72.0, 25.0));
+        path.line_to((8.0, 25.0));
+        path.close_path();
+        let make_curve = |path| {
+            let mut shape = Shape::new(ShapeId(1), ShapeKind::Path { path, closed: true });
+            shape.fill = Fill::Solid(Color::rgb8(50, 130, 210));
+            let mut stroke = Stroke::new(Color::BLACK, 0.8);
+            stroke.scale_with_object = false;
+            shape.stroke = Some(stroke);
+            shape
+        };
+        let parent = Affine::translate((8.25, 11.5)) * Affine::rotate(0.21) * Affine::scale(0.9);
+        let mut group = Shape::new(
+            ShapeId(2),
+            ShapeKind::Group {
+                children: vec![make_curve(path.clone())],
+            },
+        );
+        group.transform = parent;
+        let (grouped, grouped_page) = doc_with(vec![group]);
+        let (flat, flat_page) = doc_with(vec![make_curve(parent * &path)]);
+        let mut opts = RenderOptions {
+            width: 192,
+            height: 176,
+            view: ViewTransform {
+                zoom: 1.75,
+                origin_x: 0.375,
+                origin_y: 175.625,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let mut pictures = Vec::new();
+        for draft in [false, true] {
+            opts.draft = draft;
+            let (grouped_pixmap, flat_pixmap) = with_quick_curves_here(|| {
+                (
+                    render_page_whole(&grouped, grouped_page, &opts, None).expect("grouped"),
+                    render_page_whole(&flat, flat_page, &opts, None).expect("flat"),
+                )
+            });
+            assert_eq!(grouped_pixmap.data(), flat_pixmap.data(), "draft={draft}");
+            assert!(flat_pixmap
+                .data()
+                .chunks_exact(4)
+                .any(|p| p == [50, 130, 210, 255]));
+            pictures.push(flat_pixmap);
+        }
+        assert_ne!(
+            pictures[0].data(),
+            pictures[1].data(),
+            "draft must simplify"
+        );
     }
 
     /// A picture in perspective draws its pixels inside the warped
