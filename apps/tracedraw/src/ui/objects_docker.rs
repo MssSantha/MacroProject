@@ -882,8 +882,11 @@ fn remember_selection(app: &App, ui: &Ui) -> (SeenSelection, bool) {
     (seen, true)
 }
 
-fn object_anchor(app: &App) -> egui::Id {
-    egui::Id::new(("objects_docker_anchor", app.engine.instance(), app.page))
+// In the all-pages tree a click on another page changes app.page
+// before the range is applied. Both rows still belong to the same list.
+fn range_anchor(app: &App, kind: &'static str) -> egui::Id {
+    let page = (!app.settings.objects_all_pages).then_some(app.page);
+    egui::Id::new((kind, app.engine.instance(), page))
 }
 
 /// A newly picked object inside groups or clip frames (a Ctrl+click on
@@ -5307,7 +5310,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
                     i.modifiers.command || i.modifiers.ctrl,
                 )
             });
-            let key = egui::Id::new("objects_docker_layer_anchor");
+            let key = range_anchor(app, "objects_docker_layer_anchor");
             let anchor: Option<LayerId> = ui.data(|d| d.get_temp(key));
             let anchor = select_layer_row(app, layer, &act.layer_order, anchor, shift, ctrl);
             ui.data_mut(|d| d.insert_temp(key, anchor));
@@ -5378,7 +5381,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     if let Some(id) = select.filter(|id| !select_clip_content(app, *id)) {
         app.selected_layers.clear();
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-        let key = object_anchor(app);
+        let key = range_anchor(app, "objects_docker_anchor");
         let anchor: Option<ShapeId> = ui.data(|d| d.get_temp(key));
         let anchor = select_row(app, id, &act.row_order, anchor, shift, ctrl);
         ui.data_mut(|d| d.insert_temp(key, anchor));
@@ -5576,7 +5579,18 @@ pub(crate) mod tests {
         let a = app.new_shape(rect_kind()).expect("first");
         let b = app.new_shape(rect_kind()).expect("second");
         let c = app.new_shape(rect_kind()).expect("third");
-        let anchor = object_anchor(&app);
+        app.settings.objects_all_pages = true;
+        let anchor = range_anchor(&app, "objects_docker_anchor");
+        let layer = range_anchor(&app, "objects_docker_layer_anchor");
+        let page = app.page;
+        app.page = PageId(page.raw() + 1);
+        assert_eq!(layer, range_anchor(&app, "objects_docker_layer_anchor"));
+        assert_eq!(anchor, range_anchor(&app, "objects_docker_anchor"));
+        app.settings.objects_all_pages = false;
+        let other = range_anchor(&app, "objects_docker_anchor");
+        app.page = page;
+        assert_ne!(other, range_anchor(&app, "objects_docker_anchor"));
+        app.settings.objects_all_pages = true;
         let ctx = crate::theme::ui_context();
         let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
             app.selection = vec![a, b];
@@ -5592,7 +5606,8 @@ pub(crate) mod tests {
             assert!(remember_selection(&app, ui).1);
         });
         app.engine = tracedraw_core::Engine::new(app.doc().clone());
-        assert_ne!(anchor, object_anchor(&app));
+        assert_ne!(anchor, range_anchor(&app, "objects_docker_anchor"));
+        assert_ne!(layer, range_anchor(&app, "objects_docker_layer_anchor"));
     }
 
     /// #5389: with the option on, Copy on a layer keeps the whole layer
