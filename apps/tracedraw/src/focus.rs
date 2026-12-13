@@ -37,6 +37,7 @@ impl App {
         self.focus = vec![id];
         // Its parts are what is picked now.
         self.select(Vec::new());
+        self.raster.borrow_mut().enter_focus();
     }
 
     /// Bring `id` into focus.
@@ -44,6 +45,7 @@ impl App {
         if self.doc().find_shape(id).is_some() {
             self.focus = vec![id];
             self.select(Vec::new());
+            self.raster.borrow_mut().enter_focus();
         }
     }
 
@@ -59,8 +61,11 @@ impl App {
             Some(parent) => {
                 self.focus = vec![parent];
                 self.select(vec![was]);
+                self.raster.borrow_mut().refocus();
             }
             None => {
+                // Out of focus: the ordinary view's picture comes back
+                // (#6215), not drawn anew a second time.
                 self.exit_focus();
                 self.select(vec![was]);
             }
@@ -71,6 +76,7 @@ impl App {
     pub fn exit_focus(&mut self) {
         if !self.focus.is_empty() {
             self.focus.clear();
+            self.raster.borrow_mut().leave_focus();
         }
     }
 
