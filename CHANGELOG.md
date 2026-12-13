@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: characters copied from a table cell (Ctrl+C or Ctrl+X while editing the cell) keep their font, size, style and colour when pasted into another cell or into a text, as characters copied from a text do; only their plain text was pasted (#6178).
 - Fix: a dashed or dotted outline drawn with a nib that is not round (a nib stretch under 100 %, as the stitched seams of some `.cdr` drawings have it) is dashed on screen, in print and in exports; it was drawn as one solid line (#2463).
 - Fix: a symbol library (`.csl`) saved as a library, not as a drawing, opens and imports: its symbols show in the Symbols panel. Its file header differs from a drawing's, so it was refused as not a `.cdr` file and nothing happened (#3207).
 - .cdr import: paragraph text placed inside an object (speech balloons) keeps its lines inside the object's outline, off its tail and round corners, as it opens in the program that made the file; it was laid out in the object's whole box and ran over the tail (discussion #5749).
