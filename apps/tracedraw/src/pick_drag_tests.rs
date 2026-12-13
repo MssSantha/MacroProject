@@ -12995,6 +12995,8 @@ fn the_options_dialogs_are_tabs_of_one_window() {
     use crate::ui::dialogs::{Dialog, OptionsPage};
     use crate::ui::options::{tab_rect_id, OptionsSet};
     let (ctx, mut app, _) = setup();
+    // Every tab: the AI one shows in Advanced mode.
+    app.settings.options_advanced = true;
     app.dialog = Dialog::Options;
     app.options_page = OptionsPage::Display;
     // The window takes its place over the first frames.
