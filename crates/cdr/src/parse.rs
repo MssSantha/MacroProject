@@ -6331,7 +6331,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// A paragraph text placed inside an object (#5502) lies in the
-    /// object's box less [`TEXT_IN_OBJECT_MARGIN_MM`] on every side: the
+    /// object's box less [`TEXT_IN_OBJECT_MARGIN_MM`] on every side (or,
+    /// in a closed one, inside its outline, as text put inside a shape): the
     /// file keeps its frame as large as the object with its outline, so
     /// the text of a square with a 2.5 mm outline outside it started on
     /// the outline. Texts turned or skewed keep their frame.
@@ -6361,19 +6362,33 @@ impl<'a> Ctx<'a> {
         for (t, o) in pairs {
             use tracedraw_core::geometry::Shape as _;
             let b = shapes[o].page_path().bounding_box();
-            let m = TEXT_IN_OBJECT_MARGIN_MM;
+            let [a, bb, c, d, ..] = shapes[t].transform.as_coeffs();
+            if (a - 1.0).abs() > 1e-9 || bb.abs() > 1e-9 || c.abs() > 1e-9 || (d - 1.0).abs() > 1e-9 {
+                continue;
+            }
+            // A closed object: the lines follow its outline, not only its
+            // box, kept off the outline as text put inside a shape is (the
+            // texts of a version 25 file's speech balloons ran over the
+            // balloons' tails and out of their round corners, discussion
+            // #5749). The frame is then the object's whole box, as there.
+            let object = shapes[o].id;
+            let closed = shapes[o]
+                .page_path()
+                .elements()
+                .iter()
+                .any(|e| matches!(e, tracedraw_core::geometry::PathEl::ClosePath));
+            let m = if closed { 0.0 } else { TEXT_IN_OBJECT_MARGIN_MM };
             let (w, h) = (b.width() - 2.0 * m, b.height() - 2.0 * m);
             if !(w > 0.0 && h > 0.0) {
                 continue;
             }
             let text = &mut shapes[t];
-            let [a, bb, c, d, ..] = text.transform.as_coeffs();
-            if (a - 1.0).abs() > 1e-9 || bb.abs() > 1e-9 || c.abs() > 1e-9 || (d - 1.0).abs() > 1e-9 {
-                continue;
-            }
-            if let ShapeKind::Text { origin, frame, .. } = &mut text.kind {
+            if let ShapeKind::Text { origin, frame, para, .. } = &mut text.kind {
                 *frame = Some(Size::new(w, h));
                 *origin = Point::new(0.0, -h);
+                if closed {
+                    para.inside = Some(object);
+                }
                 text.transform = Affine::translate((b.x0 + m, b.y1 - m));
             }
         }
