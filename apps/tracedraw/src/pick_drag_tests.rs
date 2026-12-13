@@ -35506,8 +35506,9 @@ fn the_navigator_shows_every_page_of_the_multipage_view() {
     assert!((after.x - c.x).abs() < 10.0, "it stays there: {after:?}");
 }
 
-/// While a text is being edited Alt+arrows scroll the view, as on the
-/// page, and leave the typing cursor where it is (#5954).
+/// While a text is being edited Alt+arrows move the typing cursor; with
+/// the option on they scroll the view, as on the page, and leave the
+/// cursor where it is (#5954).
 #[test]
 fn alt_arrows_scroll_the_view_while_typing() {
     let (ctx, mut app, _id) = editing_with_ruler(Vec::new());
@@ -35517,6 +35518,13 @@ fn alt_arrows_scroll_the_view_while_typing() {
         frame(&ctx, app, Vec::new(), Modifiers::NONE);
     };
     press(&mut app, egui::Key::ArrowRight, Modifiers::NONE);
+    // Off at first: the cursor moves and the view stays.
+    let at = caret(&app);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
+    assert_ne!(caret(&app), at);
+    assert_eq!(app.view.origin, before);
+    app.settings.alt_arrows_scroll_typing = true;
     let at = caret(&app);
     let before = app.view.origin;
     press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
