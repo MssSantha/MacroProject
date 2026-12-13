@@ -15728,6 +15728,32 @@ fn the_wrap_style_list_starts_with_none() {
     assert!(!app.wrap_state().0, "still off");
 }
 
+/// #6114: two prints sent one after the other, each to its own printer,
+/// both go on, and each says how it ended in the status bar; the second
+/// one used to take the first one's place, whose outcome was lost.
+#[test]
+fn two_prints_on_their_way_each_say_how_they_ended() {
+    let (ctx, mut app, _) = setup();
+    app.start_print_job(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Err("the first printer is out of paper".into())
+    });
+    app.start_print_job(|| Ok("Printed on the second printer".into()));
+    let mut seen = Vec::new();
+    let t = std::time::Instant::now();
+    while (app.print_job.is_some() || !app.print_jobs_before.is_empty())
+        && t.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        if seen.last() != Some(&app.status) {
+            seen.push(app.status.clone());
+        }
+    }
+    assert!(seen.iter().any(|s| s == "Printed on the second printer"), "{seen:?}");
+    assert!(seen.iter().any(|s| s.ends_with("the first printer is out of paper")), "{seen:?}");
+}
+
 /// A print to a slow printer goes on off the interface's thread: frames
 /// keep coming while it works, and the status bar says how it ended
 /// (#810).

@@ -2027,6 +2027,10 @@ pub struct App {
     /// a printer's spooler can take minutes and the window stays usable
     /// meanwhile (#810). The status it ends with.
     pub print_job: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Prints sent before the last one and still on their way, each to
+    /// its own printer: how each ends still goes to the status bar
+    /// (#6114).
+    pub print_jobs_before: Vec<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// How far the print on its way has come, for the status bar.
     pub print_progress: std::sync::Arc<crate::printers::PrintProgress>,
     /// A large `.tdraw` being read off the interface's thread, with its
@@ -4168,6 +4172,7 @@ impl App {
             print_tiles: None,
             printer_fetch: None,
             print_job: None,
+            print_jobs_before: Vec::new(),
             print_progress: Default::default(),
             opening: None,
             opening_next: Vec::new(),
@@ -12854,7 +12859,11 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         let _ = tx.send(job());
-        self.print_job = Some(rx);
+        // A print still on its way (another drawing to another printer)
+        // goes on; its outcome is still told (#6114).
+        if let Some(before) = self.print_job.replace(rx) {
+            self.print_jobs_before.push(before);
+        }
     }
 
     /// A large drawing read off the interface's thread (#2849): once it
@@ -12892,8 +12901,29 @@ impl App {
     /// The outcome of the print on its way, once there is one, into the
     /// status bar. Returns whether a print is still on its way.
     pub fn poll_print_job(&mut self) -> bool {
+        // The prints sent before the last one: each says how it ended
+        // once it has (#6114).
+        let mut i = 0;
+        while i < self.print_jobs_before.len() {
+            let r = match self.print_jobs_before[i].try_recv() {
+                Ok(r) => r,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    i += 1;
+                    continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    Err(crate::i18n::tr("dialog.print_failed"))
+                }
+            };
+            self.print_jobs_before.remove(i);
+            self.status = match r {
+                Ok(msg) => msg,
+                Err(e) => format!("{}: {e}", crate::i18n::tr("dialog.print_failed")),
+            };
+        }
+        let earlier = !self.print_jobs_before.is_empty();
         let Some(rx) = &self.print_job else {
-            return false;
+            return earlier;
         };
         let done = match rx.try_recv() {
             Ok(r) => r,
@@ -12922,7 +12952,7 @@ impl App {
             Err(e) => format!("{}: {e}", crate::i18n::tr("dialog.print_failed")),
         };
         self.print_job = None;
-        false
+        earlier
     }
 
     /// The printer list once it has been read: into the Print dialog's
