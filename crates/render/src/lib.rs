@@ -6577,40 +6577,41 @@ impl Renderer<'_> {
                     "patb|{:x}|{placement:?}|{tile:?}|{tw}x{th}",
                     image_cache::fingerprint(png)
                 );
-                if let Some(pm) = procedural_cache_get(&key) {
-                    return Some((pm, px_to_unit(tw, th)));
-                }
-                let mut pm = Pixmap::new(tw, th)?;
-                let unit_to_px = px_to_unit(tw, th).inverse();
-                let paint = tiny_skia::PixmapPaint {
-                    quality: tiny_skia::FilterQuality::Bilinear,
-                    ..Default::default()
-                };
-                let picture = Rect::new(0.0, 0.0, f64::from(iw), f64::from(ih));
-                for copy in placement.tile_copies(tile) {
-                    let t = unit_to_px * cell_inv * copy * content;
-                    if !copy_shows(t, picture, tw, th) {
-                        continue;
+                // The bands of one render ask for the same cell at once:
+                // the first works it out, the others wait and take it
+                // (#6212).
+                let pm = procedural_cached(&key, || {
+                    let mut pm = Pixmap::new(tw, th)?;
+                    let unit_to_px = px_to_unit(tw, th).inverse();
+                    let paint = tiny_skia::PixmapPaint {
+                        quality: tiny_skia::FilterQuality::Bilinear,
+                        ..Default::default()
+                    };
+                    let picture = Rect::new(0.0, 0.0, f64::from(iw), f64::from(ih));
+                    for copy in placement.tile_copies(tile) {
+                        let t = unit_to_px * cell_inv * copy * content;
+                        if !copy_shows(t, picture, tw, th) {
+                            continue;
+                        }
+                        let c = t.as_coeffs();
+                        pm.draw_pixmap(
+                            0,
+                            0,
+                            img.as_ref().as_ref(),
+                            &paint,
+                            Transform::from_row(
+                                c[0] as f32,
+                                c[1] as f32,
+                                c[2] as f32,
+                                c[3] as f32,
+                                c[4] as f32,
+                                c[5] as f32,
+                            ),
+                            None,
+                        );
                     }
-                    let c = t.as_coeffs();
-                    pm.draw_pixmap(
-                        0,
-                        0,
-                        img.as_ref().as_ref(),
-                        &paint,
-                        Transform::from_row(
-                            c[0] as f32,
-                            c[1] as f32,
-                            c[2] as f32,
-                            c[3] as f32,
-                            c[4] as f32,
-                            c[5] as f32,
-                        ),
-                        None,
-                    );
-                }
-                let pm = Arc::new(pm);
-                procedural_cache_put(key, pm.clone());
+                    Some(pm)
+                })?;
                 Some((pm, px_to_unit(tw, th)))
             }
             tracedraw_core::Pattern::Vector {
@@ -15933,6 +15934,33 @@ mod tests {
         )));
         let (edge, mid) = (img.pixel(50, 7).unwrap(), img.pixel(50, 10).unwrap());
         assert!(mid.red() > edge.red() + 60, "{edge:?} {mid:?}");
+    }
+
+    /// #6212: the bands of one render ask for the same pattern cell at
+    /// once; it is worked out once and every band gets that picture.
+    #[test]
+    fn bands_asking_for_one_cell_at_once_work_it_out_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let built = std::sync::Arc::new(AtomicUsize::new(0));
+        let key = "patb|test-6212|one cell";
+        let got: Vec<_> = std::thread::scope(|s| {
+            let hands: Vec<_> = (0..4)
+                .map(|_| {
+                    let built = built.clone();
+                    s.spawn(move || {
+                        procedural_cached(key, || {
+                            built.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(50));
+                            Pixmap::new(4, 4)
+                        })
+                    })
+                })
+                .collect();
+            hands.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(built.load(Ordering::SeqCst), 1);
+        let first = got[0].clone().unwrap();
+        assert!(got.iter().all(|p| std::sync::Arc::ptr_eq(p.as_ref().unwrap(), &first)));
     }
 
     /// #5918: tiles larger on screen than their baked picture may be
