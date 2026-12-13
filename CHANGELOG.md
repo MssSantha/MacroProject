@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Simplified Chinese: about 150 texts that still showed in English are translated, among them Options > Display "Crosshair over crop handles", Options > General "Show a progress bar for every save and open" and Customization > Appearance "Coloured tool icons", the Page Overview layouts, the Mockup panel and the shape generators (#6213).
 - Performance: a large object filled with a picture pattern that needs a repeat cell (mirrored, shifted, rotated or overlapping tiles) builds that cell once on first view; each band of the progressive render built the same cell again at the same time, four times over on four cores (#6212).
 - Fix: characters copied from a table cell (Ctrl+C or Ctrl+X while editing the cell) keep their font, size, style and colour when pasted into another cell or into a text, as characters copied from a text do; only their plain text was pasted (#6178).
 - Shape tool: rectangle corners chosen with Ctrl+click (or Shift+click, or a marquee) on two or more rectangles round together when one of them is dragged, each by the same amount; only the corners of the rectangle dragged changed (#6163).
