@@ -16,6 +16,9 @@
 //! picture every render and the last one about a render after the last
 //! step.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod pan_texture;
+
 use crate::view::View;
 use egui::{ColorImage, Context, Rect, TextureHandle, TextureId, TextureOptions};
 use tracedraw_core::{geometry::Affine, Document, PageId, ShapeId};
@@ -597,7 +600,10 @@ pub struct Raster {
     /// is on: what a pan at the same zoom takes its pixels from. Only a
     /// whole picture is kept; one changed in parts since has another key.
     #[cfg(not(target_arch = "wasm32"))]
-    pan_pixels: Option<(Key, std::sync::Arc<ColorImage>)>,
+    // Keep the large optional key off the stack when App moves by value.
+    pan_pixels: Option<Box<(Key, std::sync::Arc<ColorImage>)>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pan_texture: pan_texture::PanTexture,
     /// Draw ahead of a pan (Options > Tools > Zoom/Pan, off at first,
     /// #5459): with [`Self::pan_reuse`], once a pan's visible edge is
     /// shown, a thin strip on the side the view moves towards is drawn on
@@ -1214,7 +1220,10 @@ impl Raster {
         if self.follows_zoom || key.preview.is_some() || key.focus.is_some() {
             return None;
         }
-        let (kept_key, kept) = self.pan_pixels.as_ref()?;
+        if self.texture.as_ref()?.size() != [key.size.0 as usize, key.size.1 as usize] {
+            return None;
+        }
+        let (kept_key, kept) = self.pan_pixels.as_deref()?;
         let shown = self.key.as_ref()?;
         if kept_key != shown || !shown.same_but_view(key, false) || shown.zoom != key.zoom {
             return None;
@@ -1345,13 +1354,13 @@ impl Raster {
             (w as f64 - vt.origin_x) / vt.zoom,
             vt.origin_y / vt.zoom,
         );
-        // The texture upload and the pan cache share the pixels: a deep
-        // copy was a second full picture, 33 MB at 4K (#5915).
+        // Keep the whole CPU image for the next shift (#5915).
         let image = std::sync::Arc::new(image);
+        let cached = self.pan_pixels.as_deref_mut()?;
         let texture = self.texture.as_mut()?;
-        texture.set(image.clone(), TextureOptions::LINEAR);
+        self.pan_texture.upload(texture, &image, dx, dy, &parts);
         let id = texture.id();
-        self.pan_pixels = Some((key.clone(), image));
+        *cached = (key.clone(), image);
         #[cfg(test)]
         {
             self.pan_reused += 1;
@@ -1940,6 +1949,25 @@ impl Raster {
         self.key = None;
     }
 
+    pub(crate) fn picture_uv(&self, _id: TextureId) -> Rect {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.pan_texture.matches(_id) {
+            return self.pan_texture.uv();
+        }
+        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.))
+    }
+
+    // Level caching and edits in place expect unshifted texture coordinates.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restore_pan_texture(&mut self) {
+        if let (Some(texture), Some((_, image))) = (&mut self.texture, self.pan_pixels.as_deref()) {
+            if self.pan_texture.matches(texture.id()) {
+                texture.set(image.clone(), TextureOptions::LINEAR);
+            }
+        }
+        self.pan_texture = Default::default();
+    }
+
     /// Drop the cached texture so the next frame re-renders (and the
     /// proofed colours, which the colour settings decide).
     pub fn invalidate(&mut self) {
@@ -2001,6 +2029,7 @@ impl Raster {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.rested = None;
+                self.restore_pan_texture();
                 self.pan_pixels = None;
                 self.shown_doc = None;
             }
@@ -2207,7 +2236,15 @@ impl Raster {
                 .map(|(win, dpi)| ((dpi * 1000.0).round() as u64, win.ix0, win.iy1)),
         };
         #[cfg(not(target_arch = "wasm32"))]
-        { self.requested_picture = Some(key.clone()); }
+        {
+            if !self.pan_reuse || self.live_region.is_some()
+                || !self.key.as_ref().is_some_and(|old|
+                    old.zoom == key.zoom && old.same_but_view(&key, false))
+            {
+                self.restore_pan_texture();
+            }
+            self.requested_picture = Some(key.clone());
+        }
         // The drawing of the picture shown, while it is the one asked for.
         #[cfg(not(target_arch = "wasm32"))]
         if let (Some(k), Some(snap)) = (self.key.as_ref(), self.snapshot.as_ref()) {
@@ -3182,8 +3219,9 @@ impl Raster {
         let image = std::sync::Arc::new(image);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.pan_texture = Default::default();
             self.pan_pixels = (self.pan_reuse && page_rect.is_some() && !self.follows_zoom)
-                .then(|| (key.clone(), image.clone()));
+                .then(|| Box::new((key.clone(), image.clone())));
         }
         let (_, budget) = self.level_budget.capacity.limits();
         if keep
@@ -4391,6 +4429,7 @@ mod tests {
         view.zoom = 3.0;
         pass(&ctx, &mut raster, &doc, &view, rect, 0.0);
         assert!(raster.pan_pixels.is_some(), "the whole picture kept");
+        let slot = raster.pan_pixels.as_deref().map(std::ptr::from_ref);
         let renders = raster.render_count();
         // A pan of whole pixels, left and down, then rested.
         view.origin += egui::vec2(-23.0, 9.0);
@@ -4401,7 +4440,11 @@ mod tests {
         assert_eq!(raster.render_count(), renders + 1, "one render, of the edge");
         assert_eq!(raster.pan_reused, 1, "made from the kept pixels");
         assert!(raster.job.is_none(), "on the window's thread");
-        let (key, kept) = raster.pan_pixels.clone().expect("kept");
+        let id = raster.texture.as_ref().expect("page").id();
+        assert!(raster.pan_texture.matches(id));
+        assert_eq!(slot, raster.pan_pixels.as_deref().map(std::ptr::from_ref));
+        assert_ne!(raster.picture_uv(id).min, egui::Pos2::ZERO);
+        let (key, kept) = raster.pan_pixels.as_deref().cloned().expect("kept");
         assert_eq!(raster.key.as_ref(), Some(&key));
         // The same as a whole render of the new view.
         let vt = ViewTransform {
@@ -4433,6 +4476,7 @@ mod tests {
         view.origin += egui::vec2(5.0, 0.0);
         pass(&ctx, &mut raster, &doc, &view, rect, 3.0);
         pass(&ctx, &mut raster, &doc, &view, rect, 3.0 + SETTLE_SECONDS + 0.01);
+        assert!(!raster.pan_texture.matches(id));
         assert!(raster.pan_pixels.is_none());
         assert_eq!(raster.pan_reused, 1);
     }
@@ -4514,7 +4558,7 @@ mod tests {
             to_image(&render_page(&doc, page, &opts).expect("rendered"), None)
         };
         let same_as_whole = |raster: &Raster, view: &View| {
-            let (_, kept) = raster.pan_pixels.clone().expect("kept");
+            let (_, kept) = raster.pan_pixels.as_deref().cloned().expect("kept");
             let w = whole(view);
             kept.pixels.iter().zip(&w.pixels).filter(|(a, b)| a != b).count()
         };
