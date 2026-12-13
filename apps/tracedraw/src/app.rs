@@ -512,6 +512,10 @@ pub enum Drag {
         /// The rectangle corners the drag changes along with the one
         /// dragged (the chosen ones, when it is among them).
         chosen: [bool; 4],
+        /// Other rectangles with chosen corners, as they were when the
+        /// drag began: a chosen corner dragged changes theirs by the same
+        /// amount (#6163).
+        others: Vec<tracedraw_core::Shape>,
         begun: bool,
         /// Degrees an ellipse's node has turned through.
         turn: f64,

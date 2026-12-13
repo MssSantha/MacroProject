@@ -13106,6 +13106,48 @@ fn chosen_rectangle_corners_round_together() {
     );
 }
 
+/// Shape tool on two rectangles: corners chosen with Ctrl+click on both
+/// round together when one of them is dragged, by the same amount, and
+/// the corners not chosen stay square (#6163).
+#[test]
+fn corners_chosen_on_two_rectangles_round_together() {
+    let (ctx, mut app, id) = setup();
+    let other = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(80.0, 10.0, 130.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.select(vec![id, other]);
+    app.set_tool(Tool::Shape);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let screen = |app: &App, x: f64, y: f64| app.view.to_screen(Point::new(x, y));
+    let at = screen(&app, 60.0, 40.0);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    let at = screen(&app, 130.0, 40.0);
+    click_at(&ctx, &mut app, at, Modifiers::CTRL);
+    assert_eq!(
+        app.rect_corners_selected.len(),
+        2,
+        "{:?}",
+        app.rect_corners_selected
+    );
+    let (from, to) = (screen(&app, 60.0, 40.0), screen(&app, 54.0, 40.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    for s in [id, other] {
+        let r = corner_radii(&app, s);
+        let rounded: Vec<&f64> = r.iter().filter(|v| **v > 1e-6).collect();
+        assert_eq!(rounded.len(), 1, "one corner of each: {r:?}");
+        assert!((rounded[0] - 6.0).abs() < 0.2, "{r:?}");
+    }
+    // One undo takes both back.
+    app.undo();
+    for s in [id, other] {
+        assert!(corner_radii(&app, s).iter().all(|v| *v < 1e-6));
+    }
+}
+
 /// Pen: a click on the end node of an open curve that is not selected
 /// goes on from it as if drawing had never stopped: the next segment
 /// leaves along the mirror of the end's handle, the preview is curved,
