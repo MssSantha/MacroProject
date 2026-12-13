@@ -5592,7 +5592,7 @@ pub(crate) mod tests {
         assert_ne!(other, range_anchor(&app, "objects_docker_anchor"));
         app.settings.objects_all_pages = true;
         let ctx = crate::theme::ui_context();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
             app.selection = vec![a, b];
             let (first, _) = remember_selection(&app, ui);
             let (same, changed) = remember_selection(&app, ui);
@@ -5605,6 +5605,7 @@ pub(crate) mod tests {
             app.selection.swap(0, 1);
             assert!(remember_selection(&app, ui).1);
         });
+        frame.textures_delta.clear();
         app.engine = tracedraw_core::Engine::new(app.doc().clone());
         assert_ne!(anchor, range_anchor(&app, "objects_docker_anchor"));
         assert_ne!(layer, range_anchor(&app, "objects_docker_layer_anchor"));
