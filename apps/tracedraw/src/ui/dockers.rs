@@ -5486,6 +5486,12 @@ fn outline_editor(
     outline_editor_mixed(ui, stroke, lib, &StrokeMix::default(), &mut Vec::new(), false)
 }
 
+/// The outline width the Hairline box stands for: hairline itself, or no
+/// width at all (files that write a hairline as 0).
+fn is_hairline_width(width: f64) -> bool {
+    width <= 1e-9 || (width - Stroke::HAIRLINE).abs() <= 1e-9
+}
+
 /// [`outline_editor`] for a selection whose outlines differ as `mix`
 /// says: a value that differs shows empty (no colour, an empty width box,
 /// no button highlighted, a check box neither on nor off). Every control
@@ -5567,7 +5573,10 @@ fn outline_editor_mixed(
     }
     if let Some(s) = stroke {
         let width_mixed = mix.has(StrokeField::Width);
-        let mut hair = s.width <= Stroke::HAIRLINE + 1e-9;
+        // Hairline is its own width: a width the wheel or the box takes
+        // below it keeps the slider and the box, so the wheel can turn it
+        // back up (#5974: the box went away under the pointer).
+        let mut hair = is_hairline_width(s.width);
         if ui
             .add(egui::Checkbox::new(&mut hair, tr("docker.hairline")).indeterminate(width_mixed))
             .rich_tip(crate::ui::tips::keyed("docker.hairline"))
@@ -6567,6 +6576,50 @@ pub(crate) mod tests {
             assert!(during || released, "the release applies");
             assert!(stroke.as_ref().is_some_and(|s| s.width > 1.5), "{stroke:?}");
         }
+    }
+
+    /// #5974: a width the wheel turns below hairline keeps the width box
+    /// and slider in the Properties docker, so the wheel can turn it back
+    /// up; hairline itself (and no width) shows the Hairline box alone.
+    #[test]
+    fn a_width_below_hairline_keeps_the_width_box() {
+        let app = App::headless();
+        let lib = crate::ui::line_style::OutlineLib::of(&app);
+        let shows_slider = |width: f64| {
+            let ctx = crate::theme::ui_context();
+            let mut stroke = Some(Stroke {
+                width,
+                ..Stroke::default()
+            });
+            let run = |stroke: &mut Option<Stroke>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    outline_editor_mixed(
+                        ui,
+                        stroke,
+                        &lib,
+                        &StrokeMix::default(),
+                        &mut Vec::new(),
+                        false,
+                    );
+                });
+                out.textures_delta.clear();
+            };
+            run(&mut stroke);
+            run(&mut stroke);
+            crate::ui::slider::rail_rect(&ctx, "").is_some()
+        };
+        assert!(shows_slider(0.5));
+        assert!(shows_slider(0.05), "below hairline");
+        assert!(shows_slider(0.001), "the smallest width");
+        assert!(!shows_slider(Stroke::HAIRLINE), "hairline");
+        assert!(!shows_slider(0.0), "no width");
     }
 
     /// The texture editor applies its Scale slider however the value
