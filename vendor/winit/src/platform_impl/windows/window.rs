@@ -838,7 +838,16 @@ impl Window {
                     };
 
                     let position: (i32, i32) = monitor.position().into();
-                    let size: (u32, u32) = monitor.size().into();
+                    let mut size: (u32, u32) = monitor.size().into();
+                    // TraceDraw: a borderless window one pixel taller than
+                    // the monitor, so that graphics drivers do not take it
+                    // for an exclusive full-screen game and switch the
+                    // display mode: the screen flickered, Print Screen
+                    // took a black picture and a black band stayed above
+                    // the menus after leaving it (#6206, #5409).
+                    if matches!(fullscreen, Fullscreen::Borderless(_)) {
+                        size.1 += BORDERLESS_EXTRA;
+                    }
 
                     unsafe {
                         SetWindowPos(
@@ -1601,3 +1610,7 @@ unsafe fn force_window_active(handle: HWND) {
 
     unsafe { SetForegroundWindow(handle) };
 }
+
+/// TraceDraw: how many pixels a borderless full-screen window reaches
+/// below its monitor (#6206).
+pub(crate) const BORDERLESS_EXTRA: u32 = 1;
