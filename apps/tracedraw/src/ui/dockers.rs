@@ -2659,6 +2659,9 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 }
             }
             "effects" => {
+                // A clip frame shows the effects of the object it was made
+                // of, which its frame keeps (#6182).
+                let first = effects_wearer(first);
                 let id = first.id;
                 // Every effect the object wears, the live ones of its
                 // stack (envelope, contour, extrusion, shadows...) first,
@@ -3517,6 +3520,23 @@ fn toggle_section(app: &mut App, id: &str) {
         closed.retain(|c| c != id);
     } else {
         closed.push(id.to_string());
+    }
+}
+
+/// The object whose effects the Properties panel lists for `s`: `s`
+/// itself, or for a clip frame without effects of its own, its frame,
+/// which keeps the effects of the object placed around the contents
+/// (#6182). They showed on the page but could not be edited or hidden
+/// until the frame was taken apart.
+fn effects_wearer(s: &tracedraw_core::Shape) -> tracedraw_core::Shape {
+    let wears = |s: &tracedraw_core::Shape| {
+        !s.effect_stack().is_empty()
+            || s.shadow.is_some()
+            || s.raster_fx.as_ref().is_some_and(|r| !r.effects.is_empty())
+    };
+    match &s.kind {
+        ShapeKind::ClipFrame { frame, .. } if !wears(s) && wears(frame) => (**frame).clone(),
+        _ => s.clone(),
     }
 }
 
@@ -8625,6 +8645,45 @@ pub(crate) mod tests {
         assert_eq!((base, extras), (2, [1, 3, 4]));
         paint_order_step(None, &mut extras, 0, true);
         assert_eq!(extras, [1, 3, 4]);
+    }
+
+    /// #6182: an object with effects made into a clip frame (Place
+    /// Inside) keeps them on its frame; Properties > Effects lists them
+    /// there, so they can be hidden and edited without taking the frame
+    /// apart.
+    #[test]
+    fn a_clip_frame_lists_the_effects_its_frame_keeps() {
+        let mut app = App::headless();
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(x, 10.0, x + 50.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect")
+        };
+        let frame = rect(&mut app, 10.0);
+        let inner = rect(&mut app, 20.0);
+        app.edit_bitmap_effects(frame, "Add Effect", |l| {
+            l.push(crate::fx::new_effect("gaussian_blur"))
+        });
+        app.place_inside(vec![inner], frame);
+        let clip = app.doc().find_shape(frame).cloned().expect("clip frame");
+        let ShapeKind::ClipFrame { frame: kept, .. } = &clip.kind else {
+            panic!("not a clip frame: {:?}", clip.kind);
+        };
+        let shown = effects_wearer(&clip);
+        assert_eq!(shown.id, kept.id, "the frame's effects");
+        let fx = app.bitmap_effects(shown.id);
+        assert_eq!(fx.len(), 1, "{fx:?}");
+        assert_eq!(fx[0].id, "gaussian_blur");
+        // Its eye there hides it on the frame.
+        app.edit_bitmap_effects(shown.id, "Hide Effect", |l| l[0].visible = false);
+        assert!(!app.bitmap_effects(shown.id)[0].visible);
+        // An object without a clip frame shows its own.
+        let plain = rect(&mut app, 100.0);
+        let s = app.doc().find_shape(plain).cloned().unwrap();
+        assert_eq!(effects_wearer(&s).id, plain);
     }
 
     /// #4982: Properties > Effects lists the stackable effects of the
