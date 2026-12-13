@@ -16,8 +16,6 @@ full, row-by-row status.
 - Fix: the alignment buttons of the text bar (left, centre, right, justify) line up the text of the table cells being edited; they changed nothing in the cells, and the alignment came only with the next change of font or style (#6172).
 - Fix: an object with effects made into a clip frame (Place Inside Frame) lists its effects in Properties > Effects, where they can be hidden and edited; the frame kept them on the page but the panel showed none until the frame was taken apart (#6182).
 
-- Fix: on Windows, the Explorer no longer stops responding when a drawing shown in its Preview Pane is saved or closed. The pane read the whole file and drew its pages on the thread of its window, which the Explorer waits on, so each save of a large drawing, or of one with text on a computer with many fonts, held every Explorer window up until the pages were drawn again. The drawing is now read and drawn on a thread of its own: the pane shows at once, each page as white paper until its picture comes (#5735).
-
 ## 0.60.2 (2026-12-13)
 
 - Merging overlapping parts with a drag: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
