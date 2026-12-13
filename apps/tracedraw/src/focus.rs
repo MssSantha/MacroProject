@@ -37,7 +37,6 @@ impl App {
         self.focus = vec![id];
         // Its parts are what is picked now.
         self.select(Vec::new());
-        self.raster.borrow_mut().invalidate();
     }
 
     /// Bring `id` into focus.
@@ -45,7 +44,6 @@ impl App {
         if self.doc().find_shape(id).is_some() {
             self.focus = vec![id];
             self.select(Vec::new());
-            self.raster.borrow_mut().invalidate();
         }
     }
 
@@ -67,14 +65,12 @@ impl App {
                 self.select(vec![was]);
             }
         }
-        self.raster.borrow_mut().invalidate();
     }
 
     /// Leave focus mode.
     pub fn exit_focus(&mut self) {
         if !self.focus.is_empty() {
             self.focus.clear();
-            self.raster.borrow_mut().invalidate();
         }
     }
 
