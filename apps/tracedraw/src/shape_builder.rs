@@ -561,9 +561,12 @@ impl Snap {
     }
 }
 
-/// Whether `s` is an open curve that cuts parts (#3814), not locked.
+/// Whether `s` is an open curve that cuts parts (#3814), not locked: a
+/// curve left open, or an ellipse made an open arc. The arcs were left
+/// out with neither the closed shapes nor the open curves, so crossing
+/// arcs made no parts (#6274).
 fn open_curve(s: &Shape) -> bool {
-    !s.locked && matches!(s.kind, ShapeKind::Path { closed: false, .. })
+    !s.locked && s.kind.is_open_curve()
 }
 
 /// Whether the tool can cut `s`: a closed curve, rectangle, ellipse, pie
@@ -2473,6 +2476,50 @@ mod tests {
         }
         assert!(areas[0] > 1000.0, "{areas:?}");
         assert!((areas[0] - areas[1]).abs() < 1e-6, "{areas:?}");
+    }
+
+    /// #6274: two open arcs (ellipses made arcs, not curves) crossing
+    /// twice cut out the room between them, as open curves do; before,
+    /// they gave the tool nothing to cut.
+    #[test]
+    fn two_open_arcs_crossing_twice_make_their_room() {
+        for curves in [false, true] {
+            let mut app = App::headless();
+            let layer = app.active_layer().unwrap();
+            let mut ids = Vec::new();
+            for (r, a0, a1) in [
+                (Rect::new(-50.0, -50.0, 50.0, 50.0), 280.0, 80.0),
+                (Rect::new(10.0, -50.0, 110.0, 50.0), 100.0, 260.0),
+            ] {
+                let id = app.engine.new_shape_id();
+                let shape = Shape::new(
+                    id,
+                    ShapeKind::Ellipse {
+                        rect: r,
+                        arc: Some(tracedraw_core::document::EllipseArc {
+                            start_deg: a0,
+                            end_deg: a1,
+                            pie: false,
+                            inner: 0.0,
+                        }),
+                    },
+                );
+                app.run(Command::AddShape { layer, shape });
+                ids.push(id);
+            }
+            app.select(ids.clone());
+            if curves {
+                app.convert_to_curves();
+                let now = app.selection.clone();
+                app.select(now);
+            }
+            app.tool = Tool::ShapeBuilder;
+            let room = app.builder_part_at(Point::new(30.0, 0.0)).expect("the room between the arcs");
+            // The lens of two circles of radius 50 whose centres are 60 apart.
+            let lens = 2.0 * 50f64.powi(2) * (0.6f64).acos() - 30.0 * (4.0 * 2500.0f64 - 3600.0).sqrt();
+            assert!((area(&room) - lens).abs() < 0.03 * lens, "curves {curves}: {} for {lens}", area(&room));
+            assert!(app.builder_part_at(Point::new(-30.0, 0.0)).is_none(), "curves {curves}: outside the room");
+        }
     }
 
     /// #3814: a grid of 6 straight lines each way (open curves) makes
