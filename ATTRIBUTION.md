@@ -62,3 +62,12 @@ Not bundled on purpose: licensed spot colour libraries, third-party
 clipart, templates, fonts other than the ones above, and colour profiles
 other than the ones a user loads. Test files that belong to someone else
 are never committed.
+
+## Natural Earth country outlines
+
+The offline worksheet map preview uses [Natural Earth 1:110m Admin 0
+Countries](https://www.naturalearthdata.com/downloads/110m-cultural-vectors/110m-admin-0-countries/)
+version 5.1.1, [public domain](https://www.naturalearthdata.com/about/terms-of-use/).
+The derived countries.tsv stores country names, label coordinates and
+polygon rings rounded to 0.001 degrees. These generalised de facto
+boundaries are for illustration only.

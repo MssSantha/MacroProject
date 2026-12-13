@@ -73,7 +73,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
             "lines-shapes/outlines#outline-pen"
         }
         Dialog::EditFill(_) => "color/fills#edit-fill",
-        Dialog::TableCount(_) => "objects/tables",
+        Dialog::TableCount(_) | Dialog::EmbeddedSpreadsheet(_) => "objects/tables",
         Dialog::OldCdrVersion { .. } => "get-started/open-and-save#save-as",
         Dialog::DamagedFile { .. } => "get-started/open-and-save",
         Dialog::NewRangeLayer(_) => "objects/objects-and-layers#range-pages",

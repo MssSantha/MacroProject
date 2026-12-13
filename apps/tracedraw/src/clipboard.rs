@@ -1907,6 +1907,11 @@ impl App {
             return;
         }
         if !content.files.is_empty() {
+            if let [path] = content.files.as_slice() {
+                if self.paste_workbook_file(path) {
+                    return;
+                }
+            }
             for path in &content.files {
                 self.import_path(path);
             }

@@ -1834,6 +1834,7 @@ pub enum Dialog {
     TableCount(crate::ui::table_bar::TableCountState),
     /// Table > Convert Text to Table: the column separator (#1276).
     TextToTable(crate::table::TextToTable),
+    EmbeddedSpreadsheet(Box<crate::embedded_spreadsheet::Recovery>),
     CreateTable {
         rows: u32,
         cols: u32,
@@ -2615,6 +2616,9 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Dialog::TimeTracker(st) => crate::ui::time_tracker::dialog(app, ctx, st, &mut close),
         Dialog::TableCount(st) => crate::ui::table_bar::count_dialog(app, ctx, st, &mut close),
+        Dialog::EmbeddedSpreadsheet(st) => {
+            crate::embedded_spreadsheet::dialog(app, ctx, st, &mut close)
+        }
         Dialog::Preflight(st) => crate::ui::preflight_dialog::dialog(app, ctx, st, &mut close),
         Dialog::PublishPdf(st) => crate::ui::publish_pdf::dialog(app, ctx, st, &mut close),
         Dialog::PdfPassword(st) => crate::ui::pdf_password::dialog(app, ctx, st, &mut close),
@@ -11496,6 +11500,9 @@ pub(crate) mod tests {
                 height: 100.0,
             },
             Dialog::TextToTable(crate::table::TextToTable::detect("a, b")),
+            Dialog::EmbeddedSpreadsheet(Box::new(crate::embedded_spreadsheet::Recovery::sample(
+                app,
+            ))),
             Dialog::TableCount(crate::ui::table_bar::TableCountState {
                 kind: crate::ui::table_bar::TableCountKind::InsertRows,
                 count: 2,

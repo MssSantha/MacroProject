@@ -4751,7 +4751,23 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
                 if item(ui, "menu.object.insert_object_embed", "", true) {
                     app.embed_file();
                 }
+                ui.checkbox(
+                    &mut app.settings.paste_cells_as_workbook,
+                    tr("dialog.xlsx_paste_object"),
+                );
                 let embedded = app.selected_embedded();
+                if let Some(id) = embedded.filter(|&id| app.workbook_path(id).is_some()) {
+                    if ui.button(tr("dialog.xlsx_unlink")).clicked() {
+                        app.unlink_workbook(id);
+                        ui.close();
+                    }
+                }
+                if let Some(id) = app.selected_embedded_spreadsheet() {
+                    if ui.button(tr("menu.object.embedded_recover_table")).clicked() {
+                        app.open_embedded_spreadsheet_recovery(id);
+                        ui.close();
+                    }
+                }
                 if item(ui, "menu.object.embedded_open", "", embedded.is_some()) {
                     if let Some(id) = embedded {
                         app.open_embedded(id);

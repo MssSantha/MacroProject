@@ -166,6 +166,7 @@ mod i18n;
 mod image_dpi;
 mod insert_object;
 mod embed_file;
+mod embedded_spreadsheet;
 mod import_place;
 mod imposition;
 #[cfg(test)]
