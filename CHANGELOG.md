@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: a symbol library (`.csl`) saved as a library, not as a drawing, opens and imports: its symbols show in the Symbols panel. Its file header differs from a drawing's, so it was refused as not a `.cdr` file and nothing happened (#3207).
+
 ## 0.60.2 (2026-12-13)
 
 - Merging overlapping parts with a drag: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
