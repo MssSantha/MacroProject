@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- PDF import: a line of Arabic or Hebrew that the file draws one word at a time, in the order it is typed (from right to left), comes in as one text with its words in that order; each word came in as a text of its own (part of #6143).
 - Fix: characters copied from a table cell (Ctrl+C or Ctrl+X while editing the cell) keep their font, size, style and colour when pasted into another cell or into a text, as characters copied from a text do; only their plain text was pasted (#6178).
 - Shape tool: rectangle corners chosen with Ctrl+click (or Shift+click, or a marquee) on two or more rectangles round together when one of them is dragged, each by the same amount; only the corners of the rectangle dragged changed (#6163).
 - Fix: a dashed or dotted outline drawn with a nib that is not round (a nib stretch under 100 %, as the stitched seams of some `.cdr` drawings have it) is dashed on screen, in print and in exports; it was drawn as one solid line (#2463).

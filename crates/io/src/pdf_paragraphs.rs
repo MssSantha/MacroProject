@@ -64,6 +64,9 @@ struct Line {
     spans: Vec<TextSpan>,
     fill: Fill,
     opacity: f64,
+    /// Pieces were run on to it on the left (a line typed from right to
+    /// left): it takes none on its right any more.
+    leftward: bool,
 }
 
 impl Line {
@@ -355,14 +358,17 @@ pub(crate) fn join_line_pieces(
         if line.pieces.len() < 2 || !line.tabs.is_empty() || line.text().starts_with([' ', '\t']) {
             continue;
         }
-        let at = line.pieces[0];
-        // Spaces the first piece started with moved the line's start off
-        // the piece's own.
-        let c = shapes[at].transform.as_coeffs();
-        let det = c[0] * c[3] - c[1] * c[2];
-        if ((c[3] * c[4] - c[2] * c[5]) / det - line.u).abs() > 1e-6 {
+        // The text takes the place of the piece the line starts at, on
+        // its left: the first piece drawn, or the last one of a line
+        // typed from right to left. Spaces that piece started with moved
+        // the line's start off the piece's own.
+        let Some(at) = line.pieces.iter().copied().find(|&p| {
+            let c = shapes[p].transform.as_coeffs();
+            let det = c[0] * c[3] - c[1] * c[2];
+            ((c[3] * c[4] - c[2] * c[5]) / det - line.u).abs() <= 1e-6
+        }) else {
             continue;
-        }
+        };
         // The paragraph look (a justified line's word spacing) of the
         // piece with the most letters.
         let main = line
@@ -386,8 +392,8 @@ pub(crate) fn join_line_pieces(
             *para = p;
         }
         widths.insert(shapes[at].id, line.right - line.u);
-        for &i in &line.pieces[1..] {
-            gone[i] = true;
+        for &i in &line.pieces {
+            gone[i] = i != at;
         }
     }
     let mut i = 0;
@@ -611,12 +617,13 @@ fn lines_of(
             spans: spans.clone(),
             fill: fill.clone(),
             opacity: s.opacity,
+            leftward: false,
         };
         // The next piece of the line before: right after it, on its
         // baseline.
         if let Some(prev) = lines.last_mut() {
             let em = prev.em().max(piece.em());
-            let follows = i > 0
+            let on_its_baseline = i > 0
                 && prev.pieces.last() == Some(&(i - 1))
                 && prev
                     .linear
@@ -624,9 +631,45 @@ fn lines_of(
                     .zip(&linear)
                     .all(|(x, y)| (x - y).abs() < 1e-4)
                 && (prev.w - w).abs() < 0.05 * em
-                && u > prev.right - 0.2 * em
-                && u < prev.right + TAB_GAP_MAX_EM * em
                 && (prev.opacity - s.opacity).abs() < 1e-6;
+            let follows = on_its_baseline
+                && !prev.leftward
+                && u > prev.right - 0.2 * em
+                && u < prev.right + TAB_GAP_MAX_EM * em;
+            // A line of Arabic or Hebrew is typed from right to left: a
+            // producer that draws it a word at a time, in the order it is
+            // typed, puts each next piece on the left of the one before.
+            // Left apart, every word came in as a text of its own (#6143).
+            // Only a word's gap is taken there, no tab, and no piece with
+            // Latin letters: words of those read from left to right, so
+            // the next one stands on the right, and the line would come
+            // apart in the wrong places.
+            let precedes = on_its_baseline
+                && !follows
+                && !has_left_to_right_letter(&piece.text())
+                && piece.tabs.is_empty()
+                && prev.tabs.is_empty()
+                && starts_right_to_left(&prev.text())
+                && right < prev.u + 0.2 * em
+                && right > prev.u - TAB_GAP_MIN_EM * em;
+            if precedes {
+                let gap = prev.u - right;
+                let ends_space = prev.text().ends_with(' ');
+                let starts_space = spans[0].text.starts_with(' ');
+                if gap > 0.18 * em && !ends_space && !starts_space {
+                    spans[0].text.insert(0, ' ');
+                }
+                for sp in &mut spans {
+                    if sp.fill.is_none() && fill != prev.fill {
+                        sp.fill = Some(fill.clone());
+                    }
+                }
+                prev.spans.extend(spans);
+                prev.pieces.push(i);
+                prev.u = prev.u.min(u);
+                prev.leftward = true;
+                continue;
+            }
             if follows {
                 // The gap without the spaces the texts end and start with.
                 let trailing = prev.text().len() - prev.text().trim_end().len();
@@ -659,6 +702,22 @@ fn lines_of(
         lines.push(piece);
     }
     lines
+}
+
+/// The first letter with a direction of `text` is one written right to
+/// left (Arabic, Hebrew): a line typed from right to left.
+fn starts_right_to_left(text: &str) -> bool {
+    use unicode_bidi::{bidi_class, BidiClass};
+    text.chars()
+        .map(bidi_class)
+        .find(|c| matches!(c, BidiClass::L | BidiClass::R | BidiClass::AL))
+        .is_some_and(|c| matches!(c, BidiClass::R | BidiClass::AL))
+}
+
+/// `text` has a letter written left to right (Latin, Greek, Cyrillic).
+fn has_left_to_right_letter(text: &str) -> bool {
+    use unicode_bidi::{bidi_class, BidiClass};
+    text.chars().any(|c| bidi_class(c) == BidiClass::L)
 }
 
 /// A gap in a line wider than this many ems (a few spaces' worth, more
@@ -1146,6 +1205,72 @@ mod tests {
         join_line_pieces(&mut p.shapes, &mut widths, &HashMap::new());
         assert_eq!(texts(&p), vec!["supporting CDR files across versions".to_string()]);
         assert!((widths[&p.shapes[0].id] - 70.5).abs() < 1e-9);
+    }
+
+    /// A line of Arabic a producer draws a word at a time, in the order it
+    /// is typed (each word on the left of the one before), becomes one
+    /// text in that order, at the line's left end; every word came in as
+    /// a text of its own (#6143).
+    #[test]
+    fn a_right_to_left_line_drawn_word_by_word_becomes_one_text() {
+        // "مرحبا", "بالعالم", "الجميل", drawn from right to left.
+        const HELLO: &str = "\u{645}\u{631}\u{62D}\u{628}\u{627}";
+        const WORLD: &str = "\u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}";
+        const FAIR: &str = "\u{627}\u{644}\u{62C}\u{645}\u{64A}\u{644}";
+        let (mut p, mut widths) = page(&[
+            (HELLO, 60.0, 250.0, 12.0),
+            (WORLD, 44.0, 250.0, 14.0),
+            (FAIR, 30.0, 250.0, 12.0),
+        ]);
+        join_line_pieces(&mut p.shapes, &mut widths, &HashMap::new());
+        assert_eq!(texts(&p), vec![format!("{HELLO} {WORLD} {FAIR}")]);
+        assert!((p.shapes[0].transform.as_coeffs()[4] - 30.0).abs() < 1e-9);
+        assert!((widths[&p.shapes[0].id] - 42.0).abs() < 1e-9);
+    }
+
+    /// A line of Arabic with Latin words in it, drawn a word at a time in
+    /// typed order: the Latin words read from left to right, so they are
+    /// not run on to the Arabic on their right. Each part stays where the
+    /// file draws it; the Arabic word before them came apart from its
+    /// place when the first Latin word was run on to it.
+    #[test]
+    fn latin_words_in_a_right_to_left_line_stay_in_place() {
+        const HELLO: &str = "\u{645}\u{631}\u{62D}\u{628}\u{627}";
+        // "مرحبا hello of عالم", typed so.
+        const WORLD: &str = "\u{639}\u{627}\u{644}\u{645}";
+        let (mut p, mut widths) = page(&[
+            (HELLO, 58.0, 250.0, 12.0),
+            ("hello", 42.0, 250.0, 12.0),
+            ("of", 55.0, 250.0, 2.0),
+            (WORLD, 28.0, 250.0, 12.0),
+        ]);
+        join_line_pieces(&mut p.shapes, &mut widths, &HashMap::new());
+        assert_eq!(
+            texts(&p),
+            vec![HELLO.to_string(), "hello of".to_string(), WORLD.to_string()]
+        );
+        let xs: Vec<f64> = p.shapes.iter().map(|s| s.transform.as_coeffs()[4]).collect();
+        assert_eq!(xs, vec![58.0, 42.0, 28.0]);
+    }
+
+    /// Two Arabic labels on one baseline, further apart than a word's gap,
+    /// stay two texts.
+    #[test]
+    fn right_to_left_labels_far_apart_stay_apart() {
+        const HELLO: &str = "\u{645}\u{631}\u{62D}\u{628}\u{627}";
+        let (mut p, mut widths) = page(&[(HELLO, 60.0, 250.0, 12.0), (HELLO, 41.0, 250.0, 12.0)]);
+        join_line_pieces(&mut p.shapes, &mut widths, &HashMap::new());
+        assert_eq!(texts(&p).len(), 2);
+    }
+
+    /// Latin words drawn from right to left are not run on: only a line
+    /// typed from right to left continues on the left.
+    #[test]
+    fn latin_pieces_on_the_left_stay_apart() {
+        let (mut p, mut widths) =
+            page(&[("world", 60.0, 250.0, 12.0), ("hello", 46.0, 250.0, 12.0)]);
+        join_line_pieces(&mut p.shapes, &mut widths, &HashMap::new());
+        assert_eq!(texts(&p), vec!["world".to_string(), "hello".to_string()]);
     }
 
     /// Three lines one under the other, lined up on the left, become one
