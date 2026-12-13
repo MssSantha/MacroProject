@@ -2053,6 +2053,7 @@ mod tests {
     #[test]
     fn the_facing_page_becomes_current_where_it_is() {
         let mut app = facing_app();
+        app.settings.treat_all_filled = true;
         // Going to another spread fits it when each page keeps its own
         // view (Same view on every page off).
         app.settings.same_view_on_every_page = false;
@@ -2128,6 +2129,7 @@ mod tests {
     #[test]
     fn objects_of_both_facing_pages_select_together() {
         let mut app = facing_app();
+        app.settings.treat_all_filled = true;
         app.set_facing_pages(true, PageSide::Right);
         app.fit_pending = false;
         let (p2, p3) = (app.doc().pages[1].id, app.doc().pages[2].id);
@@ -2227,6 +2229,7 @@ mod tests {
     #[test]
     fn objects_selected_across_the_spine_go_back_to_their_page() {
         let mut app = facing_app();
+        app.settings.treat_all_filled = true;
         app.set_facing_pages(true, PageSide::Right);
         app.fit_pending = false;
         let (p2, p3) = (app.doc().pages[1].id, app.doc().pages[2].id);
@@ -2528,6 +2531,7 @@ mod tests {
     #[test]
     fn a_press_picks_the_object_shown_whatever_page_holds_it() {
         let (mut app, first, second, reaching, off) = objects_off_their_pages();
+        app.settings.treat_all_filled = true;
         let r2 = app.multipage_layout()[1].1;
         // The first page's object, over the second page's paper.
         let on_reaching = app.view.to_screen(Point::new(r2.x0 + 10.0, 60.0));

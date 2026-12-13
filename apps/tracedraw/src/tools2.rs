@@ -1951,6 +1951,7 @@ mod tests {
         let page = app.page_rect();
         app.view.fit(page, app.canvas_rect);
         app.set_tool(Tool::Shape);
+        app.settings.nodes.corner_widgets = true;
         assert_eq!(app.corner_widgets().len(), 4, "the butt corners");
         // A right angle, and a node where the line turns half a degree.
         let mut line = BezPath::new();

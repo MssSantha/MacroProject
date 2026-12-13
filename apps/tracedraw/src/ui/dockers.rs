@@ -4053,7 +4053,7 @@ fn fill_editor_mixed(
         // A pattern keeps its placement when its kind changes.
         let placement = match fill {
             Fill::Pattern(p) => *p.placement(),
-            _ => Default::default(),
+            _ => tracedraw_core::style::PatternPlacement::with_object(),
         };
         *fill = match kind {
             0 => Fill::None,

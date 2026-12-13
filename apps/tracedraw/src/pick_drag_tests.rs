@@ -7698,6 +7698,7 @@ fn text_over_a_rectangle_read_from_cdr_is_hit_first() {
 #[test]
 fn an_unfilled_rectangle_over_text_takes_the_click_and_alt_reaches_the_text() {
     let (ctx, mut app, first) = setup();
+    app.settings.treat_all_filled = true;
     app.select(vec![first]);
     app.delete_selection();
     let (rect, text) = text_and_frame(&mut app, false, true);
@@ -8150,6 +8151,7 @@ fn alt_click_on_a_clip_frame_selects_its_content() {
 #[test]
 fn a_focused_clip_frame_picks_and_edits_its_contents() {
     let (ctx, mut app, first) = setup();
+    app.settings.focus_double_click = true;
     app.select(vec![first]);
     app.delete_selection();
     app.settings.autocorrect.enabled = false;
@@ -10099,6 +10101,7 @@ fn quick_colour_capture_keys_take_the_color_eyedropper() {
 #[test]
 fn alt_click_marks_the_key_object() {
     let (ctx, mut app, a) = setup();
+    app.settings.treat_all_filled = true;
     let b = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(100.0, 10.0, 130.0, 40.0),
@@ -10259,6 +10262,7 @@ fn the_copies_of_a_symmetry_are_snapped_to_when_asked() {
 fn symmetry_editing_picks_members_and_drags_lines() {
     use tracedraw_core::live::Effect;
     let (ctx, mut app, a) = setup();
+    app.settings.treat_all_filled = true;
     let b = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(10.0, 60.0, 30.0, 80.0),
@@ -13574,9 +13578,11 @@ fn corner_widgets_round_every_corner_or_the_chosen_ones() {
 #[test]
 fn corner_widgets_follow_their_preference_on_by_default() {
     use tracedraw_core::geometry::{BezPath, PathEl};
-    assert!(crate::settings::Settings::default().nodes.corner_widgets);
+    // Off at first (they are not part of the usual node editing); on,
+    // the Shape tool shows them.
+    assert!(!crate::settings::Settings::default().nodes.corner_widgets);
     let (ctx, mut app, rect) = setup();
-    assert!(app.settings.nodes.corner_widgets);
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -13636,9 +13642,9 @@ fn corner_widgets_follow_their_preference_on_by_default() {
     let json = serde_json::to_string(&app.settings).expect("settings");
     let back: crate::settings::Settings = serde_json::from_str(&json).expect("read back");
     assert!(back.nodes.corner_widgets);
-    // Settings saved before the preference existed read it as on.
+    // Settings saved before the preference existed read it as off.
     let old: crate::settings::NodePrefs = serde_json::from_str("{}").expect("old prefs");
-    assert!(old.corner_widgets);
+    assert!(!old.corner_widgets);
 }
 
 /// Rounded corners follow node edits (#3265): dragging the node in the
@@ -13650,6 +13656,8 @@ fn rounded_corners_stay_round_when_a_node_beside_them_moves() {
     use tracedraw_core::corner_cut::{cut_corners, fillets, CornerCut};
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
+    app.settings.nodes.corners_follow_edits = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -16038,6 +16046,7 @@ fn the_software_renderer_note_says_hardware_acceleration_is_off() {
 fn shift_click_on_a_guideline_keeps_the_object_selection() {
     use tracedraw_core::document::Guide;
     let (ctx, mut app, first) = setup();
+    app.settings.treat_all_filled = true;
     let second = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(100.0, 10.0, 150.0, 40.0),
@@ -16382,6 +16391,7 @@ fn add_column_offers_number_formats_and_custom_text() {
 #[test]
 fn a_wheel_notch_zooms_in_a_glide() {
     let (ctx, mut app, _) = setup();
+    app.settings.smooth_zoom = true;
     assert!(app.settings.wheel_zooms);
     let at = Pos2::new(700.0, 500.0);
     let page_at = app.view.to_page(at);
@@ -16498,7 +16508,7 @@ fn smooth_scrolling_pans_while_notches_zoom() {
 #[test]
 fn a_fast_wheel_turn_glides_shorter() {
     let (ctx, mut app, _) = setup();
-    assert!(app.settings.smooth_zoom);
+    app.settings.smooth_zoom = true;
     let at = Pos2::new(700.0, 500.0);
     let mut t = 10.0;
     let mut step = |app: &mut App, events: Vec<Event>| {
@@ -16539,7 +16549,7 @@ fn a_fast_wheel_turn_glides_shorter() {
 #[test]
 fn the_wheel_glide_lands_sharp_without_a_render_after_it() {
     let (ctx, mut app, _) = setup();
-    assert!(app.settings.smooth_zoom);
+    app.settings.smooth_zoom = true;
     let at = Pos2::new(700.0, 500.0);
     let mut t = 10.0;
     let mut step = |app: &mut App, events: Vec<Event>| {
@@ -16652,6 +16662,7 @@ fn smooth_zoom_off_zooms_the_fixed_step_at_once() {
 fn light_zoom_draws_once_per_wheel_turn() {
     let renders_of_a_turn = |light: bool| {
         let (ctx, mut app, _) = setup();
+        app.settings.smooth_zoom = true;
         app.settings.light_zoom = light;
         let at = Pos2::new(700.0, 500.0);
         let mut t = 10.0;
@@ -25639,6 +25650,7 @@ fn corner_rings_round_one_corner_or_the_ctrl_chosen_ones() {
     use tracedraw_core::corner_cut::fillets;
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -25713,6 +25725,7 @@ fn the_property_bar_sets_the_corner_rounding_of_curves() {
     use tracedraw_core::corner_cut::fillets;
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -26186,6 +26199,7 @@ fn a_blend_groups_however_it_is_selected() {
     let ctx = crate::theme::ui_context();
     for way in ["made", "step", "start", "end", "box", "all", "menu"] {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         app.show_welcome = false;
         let a = app
             .new_shape(ShapeKind::Ellipse {
@@ -34421,6 +34435,8 @@ fn combine_live_inside_a_group_leaves_picking_working() {
 fn undo_puts_back_an_object_moved_inside_a_merge() {
     for how in ["ctrl", "focus"] {
         let (ctx, mut app, a) = setup();
+        app.settings.treat_all_filled = true;
+        app.settings.focus_double_click = true;
         let b = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(70.0, 10.0, 100.0, 40.0),
@@ -34820,7 +34836,7 @@ fn text_on_letters_picks_through_the_hole_of_an_o() {
 fn a_hole_in_a_filled_curve_picks_the_object_below() {
     use tracedraw_core::geometry::BezPath;
     let mut app = App::headless();
-    assert!(app.settings.treat_all_filled);
+    app.settings.treat_all_filled = true;
     let mut path = BezPath::new();
     for (a, b) in [(0.0, 100.0), (30.0, 70.0)] {
         path.move_to(Point::new(a, a));

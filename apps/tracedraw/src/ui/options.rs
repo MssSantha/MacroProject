@@ -8776,12 +8776,12 @@ mod tests {
             ]
         );
         let mut app = App::headless();
-        assert!(app.settings.center_dialogs);
+        assert!(!app.settings.center_dialogs);
         // Dialogs follow the setting given for the frame.
         let ctx = egui::Context::default();
-        assert!(crate::ui::chrome::center_dialogs(&ctx));
-        crate::ui::chrome::set_center_dialogs(&ctx, false);
         assert!(!crate::ui::chrome::center_dialogs(&ctx));
+        crate::ui::chrome::set_center_dialogs(&ctx, true);
+        assert!(crate::ui::chrome::center_dialogs(&ctx));
         // Reset brings back the bars of a new installation.
         app.show_toolbox = false;
         app.show_zoom_toolbar = true;

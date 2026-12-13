@@ -136,6 +136,8 @@ mod tests {
     #[test]
     fn focus_goes_in_picks_inside_and_comes_back_out() {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
+        app.settings.focus_double_click = true;
         let a = rect_at(&mut app, 10.0);
         let b = rect_at(&mut app, 30.0);
         let outside = rect_at(&mut app, 60.0);
@@ -194,6 +196,8 @@ mod tests {
     #[test]
     fn a_duplicate_in_focus_stays_in_the_group() {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
+        app.settings.focus_double_click = true;
         let a = rect_at(&mut app, 10.0);
         let b = rect_at(&mut app, 30.0);
         app.select(vec![a, b]);

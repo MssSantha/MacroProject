@@ -3617,7 +3617,7 @@ impl App {
             width_px,
             height_px,
             size_mm: bounds.width().max(0.1),
-            placement: Default::default(),
+            placement: tracedraw_core::style::PatternPlacement::with_object(),
         });
         self.set_default_properties(tracedraw_core::DefaultKind::Graphic, |p| p.fill = fill);
         self.status = tr("status.pattern_created");
@@ -8454,6 +8454,7 @@ mod tests {
     #[test]
     fn symbol_instances_outline_their_objects_cancel_and_duplicate() {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         let a = symbol_of(&mut app, kurbo::Rect::new(40.0, 50.0, 100.0, 80.0));
         app.select(vec![a]);
         let lines = app.selected_outlines();

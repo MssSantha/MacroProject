@@ -1071,6 +1071,7 @@ mod tests {
             (mods(false, false, true), true, true),
         ] {
             let mut app = App::headless();
+            app.settings.treat_all_filled = true;
             let (a, b) = two_boxes(&mut app);
             app.select(vec![a]);
             let over_b = bounds(&app, b).center();
@@ -1087,6 +1088,7 @@ mod tests {
         }
         // No keys: the menu, nothing changed yet.
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         let (a, b) = two_boxes(&mut app);
         app.select(vec![a]);
         let before = app.doc().clone();
@@ -1117,6 +1119,8 @@ mod tests {
         };
         for target in [None, Some(ellipse)] {
             let mut app = App::headless();
+            app.settings.undo_selects_changed = true;
+            app.settings.treat_all_filled = true;
             let (a, mut b) = two_boxes(&mut app);
             if let Some(kind) = target.clone() {
                 b = app.new_shape(kind).expect("ellipse");
@@ -1232,6 +1236,7 @@ mod context_menu_settings_tests {
     #[test]
     fn hidden_drop_rows_leave_modifier_drag_gestures_unchanged() {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         let source = app
             .new_shape(ShapeKind::Rect {
                 rect: tracedraw_core::Rect::new(0.0, 0.0, 10.0, 10.0),

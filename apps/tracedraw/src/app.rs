@@ -17059,8 +17059,9 @@ mod tests {
         app.view.zoom = 1.0;
         let id = rect_shape(&mut app, Rect::new(10.0, 10.0, 60.0, 60.0), false);
         let inside = Point::new(35.0, 35.0);
-        // Treated as filled by default: a click inside takes it.
-        assert!(app.settings.treat_all_filled);
+        // Treated as filled (off by default): a click inside takes it.
+        assert!(!crate::settings::Settings::default().treat_all_filled);
+        app.settings.treat_all_filled = true;
         assert_eq!(app.hit_test(inside), Some(id));
         app.settings.treat_all_filled = false;
         assert_eq!(app.hit_test(inside), None);
@@ -18040,6 +18041,7 @@ mod undo_selection_tests {
     #[test]
     fn undo_and_redo_select_what_the_step_changed() {
         let mut app = App::headless();
+        app.settings.undo_selects_changed = true;
         let a = rect(&mut app, 10.0);
         let b = rect(&mut app, 60.0);
         app.select(vec![a]);

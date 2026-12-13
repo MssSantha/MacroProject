@@ -3123,6 +3123,7 @@ mod eraser_tests {
     #[test]
     fn a_clip_frame_under_the_pointer_is_erased_and_one_erased_away_goes() {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         let id = clip_frame(&mut app);
         app.select(Vec::new());
         app.eraser_width = 4.0;
