@@ -4648,6 +4648,7 @@ dependencies = [
  "unicode-bidi",
  "usvg",
  "web-time",
+ "windows-sys 0.52.0",
  "zip",
  "zune-jpeg",
 ]

@@ -476,11 +476,17 @@ pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
 
 /// Native scratch backing for large CDR picture streams.
 pub(crate) fn cdr_store() -> Option<tracedraw_cdr::container::StoreStream> {
-    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[cfg(all(
+        target_pointer_width = "64",
+        any(target_os = "linux", target_os = "macos", windows)
+    ))]
     {
         Some(tracedraw_io::scratch_stream::store)
     }
-    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    #[cfg(not(all(
+        target_pointer_width = "64",
+        any(target_os = "linux", target_os = "macos", windows)
+    )))]
     {
         None
     }

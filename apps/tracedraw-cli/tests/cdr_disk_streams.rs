@@ -1,8 +1,11 @@
 //! A native CDR larger than the available stream budget still carries
 //! both pictures, in document order, through the disk-backed reader.
-#![cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#![cfg(all(
+    target_pointer_width = "64",
+    any(target_os = "linux", target_os = "macos", windows)
+))]
 
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor, Read, Write};
 use tracedraw_core::{Document, Rect, Shape, ShapeKind, Size};
 use zip::write::SimpleFileOptions;
 
@@ -31,14 +34,12 @@ fn drawing() -> Vec<u8> {
     tracedraw_cdr::write::document_to_cdr(&doc)
 }
 
-#[test]
-fn native_spilled_cdr_matches_the_in_memory_drawing() {
-    let original = drawing();
-    let (expected, expected_report) = tracedraw_cdr::open_bytes(&original, "pictures").unwrap();
-    assert_eq!(expected_report.shapes, 2);
-    let mut archive = zip::ZipArchive::new(Cursor::new(&original)).unwrap();
+fn padded_drawing(original: &[u8], bitmap_padding: u64, extra_stream_size: u64) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(original)).unwrap();
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let opts = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .compression_level(Some(1));
     let mut padded = false;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).unwrap();
@@ -46,12 +47,29 @@ fn native_spilled_cdr_matches_the_in_memory_drawing() {
         output.start_file(&name, opts).unwrap();
         io::copy(&mut file, &mut output).unwrap();
         if name == "content/data/Bitmaps.dat" {
-            io::copy(&mut io::repeat(0).take(68 << 20), &mut output).unwrap();
+            io::copy(&mut io::repeat(0).take(bitmap_padding), &mut output).unwrap();
             padded = true;
+        }
+        if name == "content/dataFileList.dat" && extra_stream_size > 0 {
+            output.write_all(b"\nPadding.dat").unwrap();
         }
     }
     assert!(padded, "fixture has an external bitmap stream");
-    let bytes = output.finish().unwrap().into_inner();
+    if extra_stream_size > 0 {
+        output
+            .start_file("content/data/Padding.dat", opts)
+            .unwrap();
+        io::copy(&mut io::repeat(0).take(extra_stream_size), &mut output).unwrap();
+    }
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn native_spilled_cdr_matches_the_in_memory_drawing() {
+    let original = drawing();
+    let (expected, expected_report) = tracedraw_cdr::open_bytes(&original, "pictures").unwrap();
+    assert_eq!(expected_report.shapes, 2);
+    let bytes = padded_drawing(&original, 68 << 20, 0);
     tracedraw_cdr::set_open_ram(32 << 20);
     assert!(matches!(
         tracedraw_cdr::open_bytes(&bytes, "pictures"),
@@ -99,4 +117,40 @@ fn native_spilled_cdr_matches_the_in_memory_drawing() {
             .collect::<Vec<_>>()
     };
     assert_eq!(pictures(&actual), pictures(&expected));
+}
+
+#[test]
+#[ignore = "writes over 4 GiB of scratch data during native platform validation"]
+fn native_cli_opens_multiple_gigabyte_streams_and_cleans_its_cache() {
+    let bytes_per_stream = (2 << 30) + (32 << 20);
+    let bytes = padded_drawing(&drawing(), bytes_per_stream, bytes_per_stream);
+    let directory = std::env::temp_dir().join(format!("tracedraw-disk-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("pictures.cdr");
+    std::fs::write(&path, bytes).unwrap();
+
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tracedraw-cli"));
+    command.args(["info"]).arg(&path);
+    #[cfg(target_os = "linux")]
+    let cache = directory.join("cache");
+    #[cfg(target_os = "linux")]
+    command.env("XDG_CACHE_HOME", &cache);
+    #[cfg(target_os = "macos")]
+    let cache = directory.join("Library/Caches/TraceDraw");
+    #[cfg(target_os = "macos")]
+    command.env("HOME", &directory);
+    #[cfg(windows)]
+    let cache = directory.join("TraceDraw/Cache");
+    #[cfg(windows)]
+    command.env("LOCALAPPDATA", &directory);
+
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("2 object(s)"));
+    assert!(std::fs::read_dir(&cache).unwrap().next().is_none());
+    std::fs::remove_dir_all(directory).unwrap();
 }

@@ -20,11 +20,13 @@ up), as the RIFF form type encodes them (`CDR7` to `CDR9`, then `CDRA` =
 When opening a ZIP package from disk, the native reader seeks directly in
 the file and reuses one ZIP directory for the drawing streams and metadata.
 It checks the combined declared size of the drawing streams against known
-available RAM before inflating them into memory. On 64-bit Linux the editor
-can inflate large external streams in 64 KiB blocks into unnamed files on
-the user's cache filesystem. The parser shares read-only mappings of those
-bytes, including unknown records and ICC-related data. The kernel can
-reclaim their pages and discards the scratch files after their last use.
+available RAM before inflating them into memory. On 64-bit Linux, macOS and
+Windows the editor can inflate large external streams in 64 KiB blocks into
+private, automatically deleted files on the user's cache filesystem. When
+available RAM is unknown, this path is used for packages declaring over
+1 GiB with an external stream of at least 64 MiB. The parser shares read-only
+mappings of those bytes, including unknown records and ICC-related data.
+The OS can reclaim their pages and discards the files after their last use.
 The same bitmap sampling policy applies to disk-backed and in-memory reads.
 
 | Item | Status | Note |
