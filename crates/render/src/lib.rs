@@ -3989,14 +3989,7 @@ impl Renderer<'_> {
                 opacity,
                 ..Default::default()
             };
-            self.pixmap.draw_pixmap(
-                x as i32,
-                y as i32,
-                layer.as_ref(),
-                &paint,
-                Transform::identity(),
-                None,
-            );
+            draw_sparse_layer(self.pixmap, (x as i32, y as i32), &layer, &paint);
         }
     }
 
@@ -7821,6 +7814,74 @@ pub fn merge_blend(merge: tracedraw_core::live::MergeMode) -> tiny_skia::BlendMo
     }
 }
 
+/// Rows of a sparse layer [`draw_sparse_layer`] draws together.
+const SPARSE_BAND: usize = 16;
+
+/// Draw the premultiplied `layer` over `target` at the whole-pixel
+/// offset `at` with `paint`, as `draw_pixmap` does, laying over only the
+/// parts of it that hold any ink (#5772). A layer of an object at its
+/// opacity is mostly clear (thin outlines, curves far apart); a clear
+/// pixel leaves the target as it is, so drawing each band of rows only
+/// from its first to its last inked pixel gives the same pixels, without
+/// sending the clear ones through the general sampler. Small or dense
+/// layers are drawn whole.
+fn draw_sparse_layer(
+    target: &mut Pixmap,
+    at: (i32, i32),
+    layer: &Pixmap,
+    paint: &tiny_skia::PixmapPaint,
+) {
+    let (w, h) = (layer.width() as usize, layer.height() as usize);
+    let whole = |target: &mut Pixmap| {
+        target.draw_pixmap(at.0, at.1, layer.as_ref(), paint, Transform::identity(), None);
+    };
+    if w * h < 128 * 128 || paint.blend_mode != tiny_skia::BlendMode::SourceOver {
+        whole(target);
+        return;
+    }
+    let px = layer.pixels();
+    let mut bands: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut drawn = 0usize;
+    for y0 in (0..h).step_by(SPARSE_BAND) {
+        let y1 = (y0 + SPARSE_BAND).min(h);
+        let (mut lo, mut hi) = (w, 0);
+        for row in y0..y1 {
+            let line = &px[row * w..(row + 1) * w];
+            if let Some(first) = line.iter().position(|p| p.alpha() != 0) {
+                lo = lo.min(first);
+                let last = line.iter().rposition(|p| p.alpha() != 0).unwrap_or(first);
+                hi = hi.max(last + 1);
+            }
+        }
+        if lo < hi {
+            drawn += (hi - lo) * (y1 - y0);
+            bands.push((lo, y0, hi - lo, y1 - y0));
+        }
+    }
+    // Dense enough that the copies cost more than they save.
+    if drawn * 4 > w * h * 3 {
+        whole(target);
+        return;
+    }
+    for (bx, by, bw, bh) in bands {
+        let Some(rect) = tiny_skia::IntRect::from_xywh(bx as i32, by as i32, bw as u32, bh as u32)
+        else {
+            continue;
+        };
+        let Some(part) = layer.clone_rect(rect) else {
+            continue;
+        };
+        target.draw_pixmap(
+            at.0 + bx as i32,
+            at.1 + by as i32,
+            part.as_ref(),
+            paint,
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
 /// Draw the premultiplied `layer`, its top left at `at`, over `target`
 /// with `merge`: the blend of [`merge_blend`], except Subtract (the
 /// backdrop and the source added, less white: `b + s - 1`, so white
@@ -10634,6 +10695,46 @@ impl CutLens {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_sparse_layer_lays_over_the_same_pixels_as_drawn_whole() {
+        // Thin rings and specks on a mostly clear layer, at offsets that
+        // leave parts of it off the picture, over a busy backdrop.
+        let mut seed = 0x2545_f491_u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for (lw, lh, at) in [(300u32, 220u32, (10, 15)), (257, 401, (-40, -7)), (512, 64, (120, 190))] {
+            let mut layer = Pixmap::new(lw, lh).expect("layer");
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            for _ in 0..12 {
+                let (cx, cy) = ((next() % lw) as f32, (next() % lh) as f32);
+                let r = 3.0 + (next() % 40) as f32;
+                paint.set_color_rgba8(next() as u8, next() as u8, next() as u8, 128 + (next() % 128) as u8);
+                if let Some(c) = tiny_skia::PathBuilder::from_circle(cx, cy, r) {
+                    let stroke = tiny_skia::Stroke { width: 1.3, ..Default::default() };
+                    layer.stroke_path(&c, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+            let mut back = Pixmap::new(400, 300).expect("back");
+            for (n, p) in back.pixels_mut().iter_mut().enumerate() {
+                let v = (n * 37 % 251) as u8;
+                *p = tiny_skia::PremultipliedColorU8::from_rgba(v, v / 2, 255 - v, 255).expect("px");
+            }
+            for opacity in [1.0, 0.5, 0.37] {
+                let pp = tiny_skia::PixmapPaint { opacity, ..Default::default() };
+                let mut whole = back.clone();
+                whole.draw_pixmap(at.0, at.1, layer.as_ref(), &pp, Transform::identity(), None);
+                let mut sparse = back.clone();
+                draw_sparse_layer(&mut sparse, at, &layer, &pp);
+                assert!(whole.data() == sparse.data(), "{lw}x{lh} at {at:?}, opacity {opacity}");
+            }
+        }
+    }
     #[test]
     fn bitmap_decode_culling_keeps_subpixel_edges_and_rotated_images() {
         let source = (24.0, 24.0);
