@@ -5508,8 +5508,11 @@ fn select_row(
         } else {
             Vec::new()
         };
+        // A set of what is picked keeps a range of many thousand rows
+        // linear: `picked.contains` for each row was quadratic (#6216).
+        let mut seen: std::collections::HashSet<ShapeId> = picked.iter().copied().collect();
         for r in range.into_iter().filter(free) {
-            if !picked.contains(&r) {
+            if seen.insert(r) {
                 picked.push(r);
             }
         }
@@ -5612,6 +5615,28 @@ pub(crate) mod tests {
         // No row clicked before: Shift selects the one row.
         select_row(&mut app, rows[4], &rows, None, true, false);
         assert_eq!(app.selection, vec![rows[4]]);
+    }
+
+    /// #6216: Ctrl+Shift adds a range to what is picked, in the rows'
+    /// order, each object once, also when the range repeats rows or holds
+    /// objects already picked.
+    #[test]
+    fn ctrl_shift_range_adds_each_object_once_in_row_order() {
+        let mut app = App::headless();
+        let ids: Vec<ShapeId> = (0..6)
+            .map(|_| app.new_shape(rect_kind()).expect("shape"))
+            .collect();
+        let mut rows: Vec<ShapeId> = ids.iter().rev().copied().collect();
+        // A row shown twice (an object listed again further down).
+        rows.insert(3, rows[1]);
+        let a = select_row(&mut app, rows[5], &rows, None, false, false);
+        select_row(&mut app, rows[2], &rows, Some(a), true, true);
+        let want = vec![rows[5], rows[2], rows[3], rows[4]];
+        assert_eq!(app.selection, want);
+        let mut once = app.selection.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), app.selection.len());
     }
 
     /// #4680: the "fx" mark also shows on an object with bitmap effects,
