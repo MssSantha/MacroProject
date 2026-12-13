@@ -1367,10 +1367,11 @@ fn layer_rows(
         let has = aimed
             .iter()
             .any(|id| app.doc().layer(*id).is_ok_and(|l| whole || !l.shapes.is_empty()));
+        // Cut takes only objects that can be selected (#6226).
         let cuttable = aimed.iter().any(|id| {
-            app.doc()
-                .layer(*id)
-                .is_ok_and(|l| !l.shapes.is_empty() && !l.locked)
+            app.doc().layer(*id).is_ok_and(|l| {
+                l.visible && !l.locked && l.shapes.iter().any(|s| s.visible && !s.locked)
+            })
         });
         let range_available = layer
             .page_range
@@ -3463,9 +3464,10 @@ fn target_layers(app: &App, clicked: LayerId) -> Vec<LayerId> {
 }
 
 /// Select the objects of the aimed layers that can be (shown and not
-/// locked), in document order; the layer selection is let go. A layer
-/// with a page range first goes to a page it shows on; false when it
-/// shows on none.
+/// locked, on a layer shown and not locked), in document order; the
+/// layer selection is let go. A layer with a page range first goes to a
+/// page it shows on; false when it shows on none, or when no object can
+/// be selected, so Cut and Copy on the layer then do nothing (#6226).
 fn select_layer_objects(app: &mut App, layer: LayerId) -> bool {
     let aimed = target_layers(app, layer);
     if app
@@ -3478,7 +3480,9 @@ fn select_layer_objects(app: &mut App, layer: LayerId) -> bool {
     }
     let mut ids: Vec<ShapeId> = Vec::new();
     for l in app.doc().all_layers() {
-        if aimed.contains(&l.id) {
+        // A hidden or locked layer picked with the others keeps its
+        // objects out of reach, as on the canvas (#6226).
+        if aimed.contains(&l.id) && l.visible && !l.locked {
             for s in &l.shapes {
                 if s.visible && !s.locked {
                     ids.push(s.id);
@@ -3488,8 +3492,9 @@ fn select_layer_objects(app: &mut App, layer: LayerId) -> bool {
     }
     app.picked_layer = Some(layer);
     app.selected_layers.clear();
+    let any = !ids.is_empty();
     app.select(ids);
-    true
+    any
 }
 
 /// Options > Edit > "Copy and paste whole layers" (#5389): Copy on a
@@ -7545,6 +7550,50 @@ mod drag_tests {
         assert_eq!(app.selected_guides, vec![1, 4, 0], "a hidden one is not picked");
         select_guide_row(&mut app, 2, false, false);
         assert_eq!(app.selected_guides, vec![2]);
+    }
+
+    /// #6226: Select the Layer's Objects, Cut and Copy on layers picked
+    /// together take only the objects of the layers shown and not locked;
+    /// with none to take, Cut does nothing, the selected guideline included.
+    #[test]
+    fn layer_commands_leave_hidden_and_locked_layers_and_guides_alone() {
+        let mut app = App::headless();
+        let mut layers = Vec::new();
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            new_layer(&mut app);
+            let layer = app.picked_layer.expect("new layer");
+            layers.push(layer);
+            shapes.push(app.new_shape(rect_kind()).expect("shape"));
+        }
+        app.run(Command::SetLayerVisible {
+            layer: layers[1],
+            visible: false,
+        });
+        app.run(Command::SetLayerLocked {
+            layer: layers[2],
+            locked: true,
+        });
+        app.selected_layers = layers.clone();
+        assert!(select_layer_objects(&mut app, layers[0]));
+        assert_eq!(app.selection, vec![shapes[0]]);
+
+        // Nothing left to take: no selection, and Cut leaves the guide.
+        app.run(Command::SetLayerLocked {
+            layer: layers[0],
+            locked: true,
+        });
+        app.select(Vec::new());
+        app.add_guide(tracedraw_core::document::Guide::vertical(10.0));
+        select_guide_row(&mut app, 0, false, false);
+        assert_eq!(app.selected_guides, vec![0]);
+        let document = app.doc().clone();
+        app.selected_layers = layers.clone();
+        if select_layer_objects(&mut app, layers[0]) {
+            app.cut();
+        }
+        assert!(app.selection.is_empty());
+        assert_eq!(app.doc(), &document);
     }
 
     fn rect_kind() -> ShapeKind {
