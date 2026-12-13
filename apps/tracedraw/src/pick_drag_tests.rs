@@ -7209,6 +7209,38 @@ fn ctrl_at_the_third_click_draws_a_bow() {
     assert!(near(on, c), "{on:?}");
 }
 
+/// With Shift as the constrain key (the default), Ctrl at the third click
+/// of a 3-point curve still draws the bow, the arc of the circle through
+/// the three points, and so does Shift (#6242).
+#[test]
+fn ctrl_at_the_third_click_draws_a_bow_with_shift_constraining() {
+    let (ctx, mut app, first) = setup();
+    assert_eq!(app.settings.curves.constrain_key, crate::prefs::ConstrainKey::Shift);
+    app.select(vec![first]);
+    app.delete_selection();
+    app.set_tool(Tool::ThreePointCurve);
+    let (a, b) = (Point::new(40.0, 230.0), Point::new(120.0, 230.0));
+    let c = Point::new(108.0, 200.0);
+    let (sa, sb) = (app.view.to_screen(a), app.view.to_screen(b));
+    let cy = ((a.x - 80.0).powi(2) + a.y * a.y - (c.x - 80.0).powi(2) - c.y * c.y) / (2.0 * (a.y - c.y));
+    let center = Point::new(80.0, cy);
+    let r = (a - center).hypot();
+    for mods in [Modifiers::CTRL, Modifiers::SHIFT] {
+        app.select(Vec::new());
+        drag(&ctx, &mut app, sa, sb, Modifiers::NONE, Vec::new());
+        assert!(app.three_point_base.is_some(), "the chord waits for a click");
+        let at = app.view.to_screen(c);
+        click_at(&ctx, &mut app, at, mods);
+        let p = last_path(&app);
+        for seg in p.segments() {
+            for i in 0..=16 {
+                let q = tracedraw_core::geometry::ParamCurve::eval(&seg, i as f64 / 16.0);
+                assert!(((q - center).hypot() - r).abs() < 0.02, "{mods:?} on the circle: {q:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn clicking_the_last_node_again_makes_it_a_cusp() {
     let (ctx, mut app, _) = setup();
