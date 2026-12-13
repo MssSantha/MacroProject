@@ -152,16 +152,20 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut Recovery, close: &mut
     };
     crate::ui::dialogs::window(ctx, tr(title)).show(ctx, |ui| {
         ui.set_min_width(360.0);
+        let hint = tr(if insert {
+            "dialog.xlsx_insert_note"
+        } else {
+            "dialog.embedded_spreadsheet_note"
+        });
         if let Some((name, _)) = &st.pending {
             ui.strong(name.as_str());
             if let Some(path) = &st.source {
-                ui.checkbox(&mut st.linked, tr("dialog.xlsx_link"));
+                ui.checkbox(&mut st.linked, tr("dialog.xlsx_link"))
+                    .on_hover_text(path.display().to_string());
                 ui.label(path.display().to_string());
             }
-            ui.label(tr("dialog.xlsx_insert_note"));
-        } else {
-            ui.label(tr("dialog.embedded_spreadsheet_note"));
         }
+        ui.label(&hint);
         ui.horizontal(|ui| {
             let label = tr("dialog.embedded_spreadsheet_sheet");
             ui.label(&label);
@@ -177,7 +181,9 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut Recovery, close: &mut
                             st.error = None;
                         }
                     }
-                });
+                })
+                .response
+                .on_hover_text(&hint);
         });
         ui.horizontal(|ui| {
             ui.label(tr("dialog.embedded_spreadsheet_range"));
@@ -191,6 +197,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut Recovery, close: &mut
                             String::new()
                         }),
                 )
+                .on_hover_text(&hint)
                 .changed()
             {
                 st.error = None;

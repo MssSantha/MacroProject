@@ -864,6 +864,8 @@ fn item_picture(
 fn menu_icon(key: &str) -> Option<crate::ui::icons::Action> {
     use crate::ui::icons::Action;
     Some(match key {
+        "dialog.xlsx_unlink" => Action::Cut,
+        "menu.object.embedded_recover_table" => Action::ShowGrid,
         "menu.file.new" => Action::New,
         "menu.file.open" => Action::Open,
         "menu.file.new_from_template" => Action::Template,
@@ -4757,15 +4759,13 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
                 );
                 let embedded = app.selected_embedded();
                 if let Some(id) = embedded.filter(|&id| app.workbook_path(id).is_some()) {
-                    if ui.button(tr("dialog.xlsx_unlink")).clicked() {
+                    if item(ui, "dialog.xlsx_unlink", "", true) {
                         app.unlink_workbook(id);
-                        ui.close();
                     }
                 }
                 if let Some(id) = app.selected_embedded_spreadsheet() {
-                    if ui.button(tr("menu.object.embedded_recover_table")).clicked() {
+                    if item(ui, "menu.object.embedded_recover_table", "", true) {
                         app.open_embedded_spreadsheet_recovery(id);
-                        ui.close();
                     }
                 }
                 if item(ui, "menu.object.embedded_open", "", embedded.is_some()) {
