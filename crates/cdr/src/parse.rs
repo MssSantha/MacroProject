@@ -4020,12 +4020,24 @@ impl<'a> Ctx<'a> {
                     Some(Shape {
                         kind:
                             ShapeKind::Text {
-                                spans, align: a, para, ..
+                                mut spans,
+                                align: a,
+                                para,
+                                ..
                             },
+                        fill: colour,
                         ..
                     }) => {
                         // (A text of no letters can come as an empty run.)
                         if spans.iter().any(|s| !s.text.is_empty()) {
+                            // The text object's own fill is the colour of
+                            // its letters that set none of their own; a
+                            // cell's text keeps only its runs, so it goes
+                            // on them (white and red figures came out
+                            // black, #6223).
+                            for s in spans.iter_mut().filter(|s| s.fill.is_none()) {
+                                s.fill = Some(colour.clone());
+                            }
                             text = spans;
                         }
                         align = a;
@@ -4059,23 +4071,53 @@ impl<'a> Ctx<'a> {
             return None;
         }
 
-        // The grid lines: every edge of a cell, those closer than a
-        // hundredth of a millimetre taken as one.
+        // The grid lines: every cell's top left corner, which its own
+        // matrix places, those closer than a hundredth of a millimetre
+        // taken as one; then the right and bottom edges that are not
+        // already such a line. A cell's far edge can miss the next
+        // cell's corner by a few hundredths of a millimetre (its outline
+        // is rounded on its own), so edges as close as `NEAR` are the
+        // same line: one stray line split each row in two and left the
+        // cells' text and fill out (#6223).
         const SAME: f64 = 0.01;
-        let lines = |mut v: Vec<f64>| {
+        const NEAR: f64 = 0.05;
+        let lines = |starts: Vec<f64>, ends: Vec<f64>| {
+            let mut v = starts;
             v.sort_by(f64::total_cmp);
             v.dedup_by(|b, a| (*b - *a).abs() < SAME);
+            let mut far: Vec<f64> = ends
+                .into_iter()
+                .filter(|e| v.iter().all(|l| (*l - *e).abs() >= NEAR))
+                .collect();
+            far.sort_by(f64::total_cmp);
+            far.dedup_by(|b, a| (*b - *a).abs() < NEAR);
+            v.extend(far);
+            v.sort_by(f64::total_cmp);
             v
         };
-        let xs = lines(read.iter().flat_map(|c| [c.rect.x0, c.rect.x1]).collect());
+        let xs = lines(
+            read.iter().map(|c| c.rect.x0).collect(),
+            read.iter().map(|c| c.rect.x1).collect(),
+        );
         // Rows count down from the top edge.
-        let mut ys = lines(read.iter().flat_map(|c| [c.rect.y0, c.rect.y1]).collect());
+        let mut ys = lines(
+            read.iter().map(|c| c.rect.y1).collect(),
+            read.iter().map(|c| c.rect.y0).collect(),
+        );
         ys.reverse();
         if xs.len() < 2 || ys.len() < 2 || xs.len() > TABLE_MAX_LINES || ys.len() > TABLE_MAX_LINES
         {
             return None;
         }
-        let line = |v: &[f64], x: f64| v.iter().position(|l| (*l - x).abs() < SAME);
+        // The line an edge lies on: the nearest one, within `NEAR`.
+        let line = |v: &[f64], x: f64| {
+            v.iter()
+                .enumerate()
+                .map(|(i, l)| (i, (*l - x).abs()))
+                .filter(|(_, d)| *d < NEAR)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        };
         let (cols, rows) = (xs.len() - 1, ys.len() - 1);
 
         // The border most cells have is the table's; the others keep
@@ -17662,6 +17704,16 @@ pub(crate) mod tests {
     /// `cells`: left, top (down from the table's top left corner, in
     /// coordinate units), width, height, fill id, text.
     fn table_group(v: u16, at: (f64, f64), cells: &[(i32, i32, i32, i32, u32, &str)]) -> Vec<u8> {
+        table_group_text_fill(v, at, cells, None)
+    }
+
+    /// [`table_group`] whose cells' texts have the fill `text_fill`.
+    fn table_group_text_fill(
+        v: u16,
+        at: (f64, f64),
+        cells: &[(i32, i32, i32, i32, u32, &str)],
+        text_fill: Option<u32>,
+    ) -> Vec<u8> {
         let table_id = [
             0xf8, 0xc3, 0x15, 0x2b, 0x26, 0x21, 0xa5, 0x40, 0x85, 0x15, 0x71, 0xea, 0x17, 0x43,
             0xcd, 0x20,
@@ -17708,7 +17760,13 @@ pub(crate) mod tests {
                 b"obj ",
                 &[
                     own(
-                        loda(OBJ_PARAGRAPH_TEXT, &[(ARG_COORDS, frame)]),
+                        match text_fill {
+                            Some(f) => loda(
+                                OBJ_PARAGRAPH_TEXT,
+                                &[(ARG_COORDS, frame), (ARG_FILL, u32s(&[f]))],
+                            ),
+                            None => loda(OBJ_PARAGRAPH_TEXT, &[(ARG_COORDS, frame)]),
+                        },
                         [1.0, 0.0, cx + 20_000.0, 0.0, 1.0, cy - 20_000.0],
                     ),
                     chunk(b"txsm", &txsm7(v, true, styles, text)),
@@ -17809,6 +17867,65 @@ pub(crate) mod tests {
         assert_eq!((t.rows(), t.cols()), (1, 2));
         assert!(t.cells.iter().all(|c| c.text.is_empty()));
         assert!(near(t.padding, 2.0), "{}", t.padding);
+    }
+
+    /// A table whose cells' far edges miss the next cell's corner by a
+    /// hundredth of a millimetre or two keeps one row per row, each cell
+    /// with its text and fill, and the texts keep their colour (#6223):
+    /// the stray lines split the rows and left every second cell out, and
+    /// the figures came out black.
+    #[test]
+    fn table_cells_a_little_off_the_grid_keep_their_text_fill_and_colour() {
+        let v = 14;
+        // One column, four rows of 10 mm; the second and fourth start
+        // 0.015 mm below where the row above them ends.
+        let cells = [
+            (0, 0, 300_000, 100_000, 9, "A"),
+            (0, 100_150, 300_000, 99_850, 0, "11"),
+            (0, 200_000, 300_100, 100_000, 9, "B"),
+            (0, 300_150, 300_000, 99_850, 0, "22"),
+        ];
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_100_000, 2_970_000)),
+            chunk(b"fild", &solid_fild_v13(9, (0, 0, 255))),
+            chunk(b"fild", &solid_fild_v13(5, (255, 0, 0))),
+            chunk(b"outl", &outl_v13(7, 0, 0)),
+            chunk(b"font", &font_chunk(0, "Arial")),
+            list(
+                b"page",
+                &list(
+                    b"layr",
+                    &table_group_text_fill(v, (0.0, 0.0), &cells, Some(5)),
+                ),
+            ),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRE", &body), v);
+        assert_eq!(rep.skipped_objects, 0, "{:?}", rep.warnings);
+        let ShapeKind::Table(t) = &first_shape(&doc).kind else {
+            panic!("not a table");
+        };
+        assert_eq!((t.rows(), t.cols()), (4, 1), "{:?}", t.row_heights);
+        let cell = |r| &t.cells[t.cell_index(r, 0).expect("a cell")];
+        for (r, want, filled) in [
+            (0, "A", true),
+            (1, "11", false),
+            (2, "B", true),
+            (3, "22", false),
+        ] {
+            let c = cell(r);
+            let text: String = c.text.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(text, want, "row {r}");
+            assert_eq!(c.fill.is_some(), filled, "row {r}");
+            assert!(
+                c.text.iter().all(|s| matches!(
+                    &s.fill,
+                    Some(Fill::Solid(k)) if *k == Color::Rgb { r: 1.0, g: 0.0, b: 0.0 }
+                )),
+                "row {r}: {:?}",
+                c.text.iter().map(|s| &s.fill).collect::<Vec<_>>()
+            );
+        }
     }
 
     /// A group that is not a table (no layout record) stays a group, and
