@@ -6,7 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
-- Shape Builder: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
+## 0.60.2 (2026-12-13)
+
+- Merging overlapping parts with a drag: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
 - Print on macOS and Linux: the printers are listed when the system answers in another language than English, as macOS does in the desktop's language; the list was empty and only the PDF choices showed (#6167).
 - Start: the thank-you for 1,000 stars on GitHub no longer plays by itself on the first start after an update; the star in Help > About plays it.
 - Smudge: a stroke into a straight side changes the side only under the nib; the rest of the side stays straight. The side was drawn again whole with the dent in it and bowed out up to its corners (#6155).
@@ -48,9 +50,9 @@ full, row-by-row status.
 - .cdr save (version 16 and later): an object's uniform transparency stays transparent in other programs that open the file; its record named the object's own fill, so they showed the object opaque (#6053).
 - Page curl effect: only the picture's own pixels curl; on a picture turned or cut out inside its box, or an image layer smaller than the image, the curl was painted opaque over the clear corner as well (#5980).
 - Calligraphic outlines (a nib stretched or turned) follow a small curve closely: round a circle 10 mm across they showed as a polygon of about two dozen sides when zoomed in (#6057).
-- Shape Builder: two open curves crossing each other close in their room whichever order they were picked in; picked on the canvas, the room between two curves crossing twice was no part, while picked in the Objects panel it was (#6047).
+- Merging overlapping parts with a drag: two open curves crossing each other close in their room whichever order they were picked in; picked on the canvas, the room between two curves crossing twice was no part, while picked in the Objects panel it was (#6047).
 - GitHub stars thank-you: the pointer stays a hand over OK while the stars fall, instead of flickering back to the arrow, and a click on OK closes it (#6045).
-- Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
+- Color panel: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
 - Options > Edit: "Color Eyedropper: click gives the selection the clicked object's colors" (plain click takes fill and outline, Shift+click the colour for the fill or outline, Alt the other one) and "X, Shift+X and D for fill and outline" (choose fill or outline, swap their colours, default colours), both off at first; the eyedropper and the X and D keys stay as they were unless turned on (#5666).
 - .cdr save (version 16+): an object's outline goes out with every setting files of that version hold for it, its place on the line included, so a dashed border is meant to open dashed with its own corners in other programs; a border saved by 0.60.0 still opened solid with rounded corners (#5944).
 - Variable outlines: a mitred corner on a width node comes to the point where its two slanted edges meet, so the edges no longer bend at the corner, and the outline round tight curves stays smooth when zoomed in close instead of showing straight pieces (#5065).
