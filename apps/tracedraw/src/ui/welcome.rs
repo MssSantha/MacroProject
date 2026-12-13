@@ -293,6 +293,7 @@ fn start_buttons(app: &mut App, ui: &mut Ui) {
             .color(Tokens::text_dim())
             .size(11.0),
     );
+    crate::ui::thanks::welcome_card(app, ui);
 }
 
 /// The recent documents heading, list and Clear button; the list scrolls

@@ -375,6 +375,9 @@ pub struct Settings {
     /// The Welcome Screen tab was closed: it shows as its house alone
     /// until the Welcome Screen is shown again (#677).
     pub welcome_tab_closed: bool,
+    /// The Special thanks card was shown on the Welcome Screen once; it
+    /// does not come back (`ui::thanks`).
+    pub thanks_card_seen: bool,
     /// The Crop tool cuts an upright picture's pixels instead of putting
     /// it in a clip frame (#1913).
     pub crop_picture_pixels: bool,
@@ -3615,6 +3618,7 @@ impl Default for Settings {
             mark_own_features: false,
             last_run_version: String::new(),
             welcome_tab_closed: false,
+            thanks_card_seen: false,
             crop_picture_pixels: true,
             table: Default::default(),
             units: "mm".into(),
