@@ -40,7 +40,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_HINSTANCE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
     HTTOPLEFT, HTTOPRIGHT, MENU_ITEM_STATE, MFS_DISABLED, MFS_ENABLED, MF_BYCOMMAND, NID_READY,
     PM_NOREMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_DIGITIZER,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, TPM_LEFTALIGN, TPM_RETURNCMD,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SWP_NOZORDER, SW_SHOWMAXIMIZED, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RETURNCMD,
     WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_NCLBUTTONDOWN, WM_SYSCOMMAND, WNDCLASSEXW,
 };
 
@@ -867,7 +868,36 @@ impl Window {
                     if let Some(SavedWindow { placement }) = window_state_lock.saved_window.take() {
                         drop(window_state_lock);
                         unsafe {
+                            // TraceDraw: a window maximized before full
+                            // screen is still maximized for Windows while
+                            // full screen, so putting the maximized placement
+                            // back changed nothing: the window kept the
+                            // full-screen rectangle with the title bar
+                            // inside it and a black band under the title bar
+                            // (#6206). Back to its normal place first, then
+                            // maximized again, so Windows lays out the frame
+                            // anew; and the frame worked out once more after
+                            // the placement, as the style changed before it.
+                            if placement.showCmd == SW_SHOWMAXIMIZED as u32 {
+                                let mut normal = placement;
+                                normal.showCmd = SW_SHOWNORMAL as u32;
+                                SetWindowPlacement(window, &normal);
+                            }
                             SetWindowPlacement(window, &placement);
+                            SetWindowPos(
+                                window,
+                                0,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE
+                                    | SWP_NOSIZE
+                                    | SWP_NOZORDER
+                                    | SWP_NOOWNERZORDER
+                                    | SWP_NOACTIVATE
+                                    | SWP_FRAMECHANGED,
+                            );
                             InvalidateRgn(window, 0, false.into());
                         }
                     }
