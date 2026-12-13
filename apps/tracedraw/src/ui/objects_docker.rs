@@ -5366,10 +5366,17 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
             }
         }
     }
-    if let Some(id) = select.filter(|id| !select_clip_content(app, *id)) {
+    let key = egui::Id::new("objects_docker_anchor");
+    if let Some(id) = select.filter(|id| select_clip_content(app, *id)) {
+        // Into a clip frame's contents: a Shift+click there counts from
+        // the content clicked, not from a row outside the frame or from
+        // the last row (#6234).
+        ui.data_mut(|d| d.insert_temp(key, id));
+        select = None;
+    }
+    if let Some(id) = select {
         app.selected_layers.clear();
         let (shift, ctrl) = ui.input(|i| (i.modifiers.shift, i.modifiers.command));
-        let key = egui::Id::new("objects_docker_anchor");
         let anchor: Option<ShapeId> = ui.data(|d| d.get_temp(key));
         let anchor = select_row(app, id, &act.row_order, anchor, shift, ctrl);
         ui.data_mut(|d| d.insert_temp(key, anchor));
@@ -5377,9 +5384,19 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
         // stays where it is scrolled, not jumping back to the first
         // selected row on a Ctrl+click (#3822).
         ui.data_mut(|d| d.insert_temp(egui::Id::new(SEEN_SELECTION), app.selection.clone()));
-        if let Some(layer) = layer_holding(app, id) {
-            app.picked_layer = Some(layer);
-        }
+        pick_clicked_rows_layer(app, id);
+    }
+}
+
+/// The layer of the object whose row was clicked becomes the one drawn
+/// on, when the click left that object selected; a Ctrl+click that takes
+/// it out of the selection keeps the layer drawn on as it was (#6233).
+fn pick_clicked_rows_layer(app: &mut App, id: ShapeId) {
+    if !app.selection.contains(&id) {
+        return;
+    }
+    if let Some(layer) = layer_holding(app, id) {
+        app.picked_layer = Some(layer);
     }
 }
 
@@ -7619,6 +7636,36 @@ mod drag_tests {
         }
         assert!(app.selection.is_empty());
         assert_eq!(app.doc(), &document);
+    }
+
+    /// #6233: a Ctrl+click that takes an object out of the selection
+    /// leaves the layer drawn on as it was; a click that selects an object
+    /// makes its layer the one drawn on.
+    #[test]
+    fn ctrl_deselecting_an_object_keeps_the_layer_drawn_on() {
+        let mut app = App::headless();
+        new_layer(&mut app);
+        let layer_a = app.picked_layer.expect("layer a");
+        let a = app.new_shape(rect_kind()).expect("a");
+        new_layer(&mut app);
+        let layer_b = app.picked_layer.expect("layer b");
+        let b = app.new_shape(rect_kind()).expect("b");
+        let rows = vec![b, a];
+        let anchor = select_row(&mut app, a, &rows, None, false, false);
+        pick_clicked_rows_layer(&mut app, a);
+        assert_eq!(app.picked_layer, Some(layer_a));
+        let anchor = select_row(&mut app, b, &rows, Some(anchor), false, true);
+        pick_clicked_rows_layer(&mut app, b);
+        assert_eq!(app.picked_layer, Some(layer_b));
+        let anchor = select_row(&mut app, a, &rows, Some(anchor), false, true);
+        pick_clicked_rows_layer(&mut app, a);
+        assert_eq!(app.selection, vec![b]);
+        assert_eq!(app.picked_layer, Some(layer_b));
+        // The last selected row taken out too: still B's layer.
+        select_row(&mut app, b, &rows, Some(anchor), false, true);
+        pick_clicked_rows_layer(&mut app, b);
+        assert!(app.selection.is_empty());
+        assert_eq!(app.picked_layer, Some(layer_b));
     }
 
     fn rect_kind() -> ShapeKind {
