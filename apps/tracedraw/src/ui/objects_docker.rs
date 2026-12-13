@@ -305,6 +305,7 @@ pub(crate) fn paint_fx(ui: &Ui, r: Rect, on: bool) {
 /// The tip of an object's "fx" mark: its effects, each marked when it is
 /// switched off, and what a click does.
 fn effects_tip(s: &Shape) -> String {
+    let s = fx_wearer(s);
     let mut tip = String::new();
     for (e, on) in s.effect_stack() {
         tip.push_str(&tr(crate::ui::effects_docker::effect_key(&e)));
@@ -333,9 +334,24 @@ fn bitmap_effects_of(s: &Shape) -> &[tracedraw_core::document::BitmapEffect] {
     }
 }
 
+/// The object whose effects an object's row stands for: the object, or
+/// for a clip frame without effects of its own, its frame, which keeps
+/// the effects of the object the contents were placed in. Its row lost
+/// the "fx" mark, so they could not be seen or switched there (#6182).
+fn fx_wearer(s: &Shape) -> &Shape {
+    let wears = |s: &Shape| {
+        !s.effects.is_empty() || !s.parked_effects.is_empty() || !bitmap_effects_of(s).is_empty()
+    };
+    match &s.kind {
+        ShapeKind::ClipFrame { frame, .. } if !wears(s) && wears(frame) => frame,
+        _ => s,
+    }
+}
+
 /// Whether an object's row shows the "fx" mark: it has effects, live ones
 /// or bitmap effects (#4680), and whether any of them is drawn.
 fn fx_mark(s: &Shape) -> Option<bool> {
+    let s = fx_wearer(s);
     let bitmap = bitmap_effects_of(s);
     (!s.effects.is_empty() || !s.parked_effects.is_empty() || !bitmap.is_empty())
         .then(|| !s.effects.is_empty() || bitmap.iter().any(|e| e.visible))
@@ -354,6 +370,10 @@ pub(crate) fn set_object_effects_on(app: &mut App, id: ShapeId, on: bool) {
     };
     let mut cmds = Vec::new();
     for sid in ids {
+        // A clip frame's effects are on its frame (#6182).
+        let Some(sid) = app.doc().find_shape(sid).map(|s| fx_wearer(s).id) else {
+            continue;
+        };
         let Some(shape) = app.doc().find_shape(sid) else {
             continue;
         };
@@ -5688,6 +5708,30 @@ pub(crate) mod tests {
         set_object_effects_on(&mut app, a, true);
         let s = app.doc().find_shape(a).unwrap();
         assert!(bitmap_effects_of(s)[0].visible, "shown again");
+    }
+
+    /// #6182: an object with effects made into a clip frame keeps them on
+    /// its frame; the clip frame's row shows the "fx" mark for them and
+    /// switches them off and on (the mark was gone).
+    #[test]
+    fn a_clip_frames_row_shows_and_switches_its_frames_effects() {
+        let mut app = App::headless();
+        let frame = app.new_shape(rect_kind()).expect("frame");
+        let inner = app.new_shape(rect_kind()).expect("inner");
+        app.edit_bitmap_effects(frame, "Add Effect", |l| {
+            l.push(crate::fx::new_effect("gaussian_blur"))
+        });
+        app.place_inside(vec![inner], frame);
+        let clip = app.doc().find_shape(frame).expect("clip frame");
+        assert!(matches!(clip.kind, ShapeKind::ClipFrame { .. }), "{:?}", clip.kind);
+        assert_eq!(fx_mark(clip), Some(true), "the mark shows the frame's effect");
+        assert!(effects_tip(clip).contains(&tr("fx.gaussian_blur")));
+        set_object_effects_on(&mut app, frame, false);
+        let clip = app.doc().find_shape(frame).unwrap();
+        assert_eq!(fx_mark(clip), Some(false), "switched off from the row");
+        set_object_effects_on(&mut app, frame, true);
+        let clip = app.doc().find_shape(frame).unwrap();
+        assert_eq!(fx_mark(clip), Some(true), "and back on");
     }
 
     /// #4680: the "fx" mark of an object row switches its effects off and
