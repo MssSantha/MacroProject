@@ -35737,3 +35737,83 @@ fn stretching_nodes_snaps_the_handle_to_another_object() {
     assert!((xs[0] - 10.0).abs() < 1e-6, "{xs:?}");
     assert!((xs[1] - 80.0).abs() < 1e-6, "the node stops on the other object: {xs:?}");
 }
+
+/// #5401: with "Snap to the grid along constrained lines" on, a 2-point
+/// line dragged with the constrain key held ends on the grid too, as the
+/// clicked lines did: the drag kept only the angle and the end landed
+/// between grid lines.
+#[test]
+fn a_constrained_two_point_line_drag_ends_on_the_grid() {
+    let (ctx, mut app, _) = setup();
+    app.snap.grid = true;
+    app.settings.grid_along_constrained = true;
+    app.set_tool(Tool::TwoPointLine);
+    let geom = app.grid_geom();
+    let pitch = geom.axes[0].pitch();
+    let from = geom.origin + Vec2::new(pitch * 6.0, -pitch * 20.0);
+    let to = from + Vec2::new(pitch * 3.5, pitch * 3.48);
+    let mods = Modifiers::SHIFT;
+    let a = app.view.to_screen(from);
+    let b = app.view.to_screen(to);
+    drag(&ctx, &mut app, a, b, mods, Vec::new());
+    assert!(app.curve.is_none(), "the line is finished at the release");
+    let id = app.selection[0];
+    let (_, s) = app.doc().shape(id).expect("line");
+    let ends: Vec<Point> = s
+        .page_path()
+        .elements()
+        .iter()
+        .filter_map(|e| e.end_point())
+        .collect();
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    let e = ends[1];
+    let geom = app.grid_geom();
+    assert!(
+        geom.on_line(e.x, true) && geom.on_line(e.y, false),
+        "the end on the grid: {ends:?}"
+    );
+    assert!(
+        ((e.x - ends[0].x) - (e.y - ends[0].y)).abs() < 1e-6,
+        "still 45 degrees: {ends:?}"
+    );
+}
+
+/// #5401: the clicked lines (Freehand, Bezier, Polyline, 2-point line)
+/// end on the grid along their constrained angle too.
+#[test]
+fn constrained_clicked_lines_end_on_the_grid() {
+    for tool in [Tool::Freehand, Tool::Bezier, Tool::Polyline, Tool::TwoPointLine] {
+        let (ctx, mut app, _) = setup();
+        app.snap.grid = true;
+        app.settings.grid_along_constrained = true;
+        app.set_tool(tool);
+        let geom = app.grid_geom();
+        let pitch = geom.axes[0].pitch();
+        let from = geom.origin + Vec2::new(pitch * 6.0, -pitch * 20.0);
+        let to = from + Vec2::new(pitch * 3.5, pitch * 3.48);
+        let a = app.view.to_screen(from);
+        let b = app.view.to_screen(to);
+        click_at(&ctx, &mut app, a, Modifiers::NONE);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        frame(&ctx, &mut app, vec![Event::PointerMoved(b)], Modifiers::SHIFT);
+        click_at(&ctx, &mut app, b, Modifiers::SHIFT);
+        let c = app.curve.as_ref().map(|c| c.nodes.iter().map(|n| n.0).collect::<Vec<_>>());
+        let ends: Vec<Point> = match c {
+            Some(n) => n,
+            None => {
+                let id = *app.selection.last().expect("line");
+                let (_, s) = app.doc().shape(id).expect("line");
+                s.page_path().elements().iter().filter_map(|e| e.end_point()).collect()
+            }
+        };
+        assert_eq!(ends.len(), 2, "{tool:?} {ends:?}");
+        let e = ends[1];
+        let geom = app.grid_geom();
+        assert!(
+            geom.on_line(e.x, true) && geom.on_line(e.y, false),
+            "{tool:?}: the end on the grid: {ends:?}"
+        );
+    }
+}
