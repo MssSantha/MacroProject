@@ -9,6 +9,16 @@ full, row-by-row status.
 ## 0.60.2 (2026-12-13)
 
 - Merging overlapping parts with a drag: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
+- Linux: a two-finger pinch on the touchpad zooms around the pointer on X11, XWayland and Wayland, and short two-finger scrolls move the view; the pinch did nothing and a short swipe was lost (#6176, PR #6177 by @davifontesm).
+- Snapping: objects inside a clip frame are no longer snap targets on the page, only the frame is; while Edit Contents is open they snap as before. Segment Dimension follows the same rule, and drawing near a frame with many objects inside no longer slows down (#6051, PR #6054 by @davifontesm).
+- Guidelines: with a guideline still selected, C, E and P change the tool again when a tool other than Pick is active; they moved the guideline and the tool stayed the same (#5594, PR #5917 by @SofiaAFigueredo).
+- .cdr: CMYK pictures are converted with the rendering intent and black point compensation chosen in Colour Management, as CMYK fills are; with Perceptual their dark areas showed lighter than fills of the same inks (#5450, PR #5485 by @JeelDadhania).
+- Canvas speed: on large drawings the first view shows finished rows as they are drawn, the rows already uploaded are kept when the picture is done, and going back to a view still in memory draws nothing again (#5632, #5639, #5642, PRs #5633, #5640 and #5643 by @ratmanz0000).
+- Canvas speed: moving an object far away redraws only its old and new places instead of the whole box between them (#5634, PR #5635 by @ratmanz0000).
+- Canvas speed: contours and text outlines are worked out once per page and reused by every band, zoom and shadow, and plain solid text is drawn straight from the cached letter outlines (#5629, #5614, #5727, PRs #5630, #5628 and #5731 by @ratmanz0000).
+- Canvas speed: pictures outside the view are not decoded, flat shadows with blur or grain outside the band are skipped, and gradient dithering works only on the area of the object (#5688, #5689, #5726, PRs #5690, #5691 and #5729 by @ratmanz0000).
+- Canvas speed: with the pan picture reuse option, panning at the same zoom uploads only the newly shown strips instead of the whole picture (#6086, PR #6093 by @ratmanz0000).
+- Shape Builder: pies (ellipses cut to a slice) make parts as other closed objects do; they were left out, so nothing was found over them (#6169).
 - Print on macOS and Linux: the printers are listed when the system answers in another language than English, as macOS does in the desktop's language; the list was empty and only the PDF choices showed (#6167).
 - Start: the thank-you for 1,000 stars on GitHub no longer plays by itself on the first start after an update; the star in Help > About plays it.
 - Smudge: a stroke into a straight side changes the side only under the nib; the rest of the side stays straight. The side was drawn again whole with the dent in it and bowed out up to its corners (#6155).
