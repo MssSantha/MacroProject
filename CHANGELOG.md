@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: a dashed or dotted outline drawn with a nib that is not round (a nib stretch under 100 %, as the stitched seams of some `.cdr` drawings have it) is dashed on screen, in print and in exports; it was drawn as one solid line (#2463).
 - Fix: a symbol library (`.csl`) saved as a library, not as a drawing, opens and imports: its symbols show in the Symbols panel. Its file header differs from a drawing's, so it was refused as not a `.cdr` file and nothing happened (#3207).
 
 ## 0.60.2 (2026-12-13)
