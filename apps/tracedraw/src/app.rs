@@ -9630,15 +9630,31 @@ impl App {
         if shapes.len() < 2 {
             return;
         }
+        // Objects inside a group are grouped there (#6237): the new group
+        // is found among that group's objects.
+        let first = shapes.first().copied();
+        let parent = first.and_then(|id| self.doc().ancestors(id).last().copied());
         self.selection.clear();
         self.run(Command::Group { shapes });
-        let group = self
-            .page_layers()
-            .into_iter()
-            .flat_map(|l| &l.shapes)
-            .filter(|s| matches!(s.kind, ShapeKind::Group { .. }))
-            .max_by_key(|s| s.id)
-            .map(|g| g.id);
+        let inner = parent.and_then(|p| match &self.doc().find_shape(p)?.kind {
+            ShapeKind::Group { children } => children
+                .iter()
+                .filter(|s| match &s.kind {
+                    ShapeKind::Group { children } => children.iter().any(|c| Some(c.id) == first),
+                    _ => false,
+                })
+                .map(|g| g.id)
+                .next(),
+            _ => None,
+        });
+        let group = inner.or_else(|| {
+            self.page_layers()
+                .into_iter()
+                .flat_map(|l| &l.shapes)
+                .filter(|s| matches!(s.kind, ShapeKind::Group { .. }))
+                .max_by_key(|s| s.id)
+                .map(|g| g.id)
+        });
         if let Some(g) = group {
             self.selection = vec![g];
         }
@@ -17011,6 +17027,37 @@ mod tests {
         assert_eq!(app.workspace, Workspace::Default);
         assert!(app.show_status_bar && app.show_page_border && app.show_dockers);
         assert_eq!(app.toolbox_last[0], crate::tools::GROUPS[0].tools[0]);
+    }
+
+    /// #6237: Ctrl+G on objects picked inside a group groups them there,
+    /// the new group selected, and one undo takes it back.
+    #[test]
+    fn grouping_objects_inside_a_group_selects_the_new_group() {
+        let mut app = App::headless();
+        let ids: Vec<ShapeId> = (0..5)
+            .map(|k| {
+                let x = k as f64 * 20.0;
+                rect_shape(&mut app, Rect::new(x, 0.0, x + 10.0, 10.0), true)
+            })
+            .collect();
+        app.selection = ids.clone();
+        app.group_selection();
+        let outer = app.selection[0];
+        app.selection = vec![ids[1], ids[2], ids[3]];
+        app.group_selection();
+        let [inner] = app.selection.as_slice() else {
+            panic!("one group selected: {:?}", app.selection);
+        };
+        assert_eq!(app.doc().ancestors(*inner), vec![outer]);
+        let ShapeKind::Group { children } = &app.doc().find_shape(*inner).unwrap().kind else {
+            panic!("a group");
+        };
+        assert_eq!(children.len(), 3);
+        app.undo();
+        let ShapeKind::Group { children } = &app.doc().find_shape(outer).unwrap().kind else {
+            panic!("the outer group");
+        };
+        assert_eq!(children.len(), 5);
     }
 
     fn rect_shape(app: &mut App, r: Rect, filled: bool) -> ShapeId {
