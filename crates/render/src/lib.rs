@@ -4028,10 +4028,19 @@ impl Renderer<'_> {
         let t = Transform::from_row(m[0] as f32, m[1] as f32, m[2] as f32, m[3] as f32, m[4] as f32, m[5] as f32);
         let mut paint = Paint::default();
         paint.anti_alias = self.flags.anti_alias;
+        // Enlarged, it keeps square pixels as in the normal view: with
+        // Smooth enlarged pictures off, and a black and white picture
+        // always (#6289, #4989, #2922).
+        let enlarged = m[0].hypot(m[1]).min(m[2].hypot(m[3])) > 1.0;
+        let quality = if level == 0 && enlarged && (png_is_black_white(png) || !self.flags.smooth_bitmaps) {
+            tiny_skia::FilterQuality::Nearest
+        } else {
+            tiny_skia::FilterQuality::Bilinear
+        };
         paint.shader = tiny_skia::Pattern::new(
             pale.as_ref(),
             SpreadMode::Pad,
-            tiny_skia::FilterQuality::Bilinear,
+            quality,
             1.0,
             t,
         );
@@ -10854,6 +10863,17 @@ mod tests {
         let sharp = render_page(&doc, page, &opts).expect("render");
         assert_eq!(px(&sharp, 36, 20), (255, 0, 0));
         assert_eq!(px(&sharp, 44, 20), (0, 0, 255));
+        // The Wireframe view too (#6289): its pale greys stay two squares
+        // with smoothing off, and blend with it on.
+        opts.wireframe = true;
+        let pale_sharp = render_page(&doc, page, &opts).expect("render");
+        let (left, right) = (px(&pale_sharp, 36, 20), px(&pale_sharp, 44, 20));
+        assert_eq!(left, px(&pale_sharp, 21, 20), "one grey up to the middle");
+        assert_eq!(right, px(&pale_sharp, 59, 20), "the other grey from the middle");
+        assert_ne!(left, right);
+        opts.smooth_bitmaps = true;
+        let pale_smooth = render_page(&doc, page, &opts).expect("render");
+        assert_ne!(px(&pale_smooth, 36, 20), left, "smoothed greys blend");
     }
     /// A text and the warped outline of one fill with the nonzero rule,
     /// so letters an envelope pushes together stay filled where they
