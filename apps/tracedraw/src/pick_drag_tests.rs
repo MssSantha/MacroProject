@@ -35653,3 +35653,61 @@ fn the_navigator_shows_every_page_of_the_multipage_view() {
     let after = app.view.to_page(app.canvas_rect.center());
     assert!((after.x - c.x).abs() < 10.0, "it stays there: {after:?}");
 }
+
+/// #6040: with the Shape tool's Stretch and Scale on, the handle of the
+/// chosen nodes' box snaps to another object while it is dragged, so the
+/// nodes can be stretched exactly onto its edge.
+#[test]
+fn stretching_nodes_snaps_the_handle_to_another_object() {
+    let (ctx, mut app, id) = setup();
+    app.snap.objects = true;
+    app.snap.off = false;
+    // Another object: its left side at x 80.
+    app.new_shape(ShapeKind::Rect {
+        rect: Rect::new(80.0, 10.0, 120.0, 40.0),
+        radius: 0.0,
+        corners: None,
+    })
+    .expect("rect");
+    app.select(vec![id]);
+    app.convert_to_curves();
+    let id = app.selection[0];
+    app.set_tool(Tool::Shape);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    // Two opposite corners chosen, Stretch and Scale on.
+    let s = app.doc().find_shape(id).expect("the curve").clone();
+    let ShapeKind::Path { path, .. } = &s.kind else {
+        panic!("a curve");
+    };
+    let chosen: Vec<_> = tracedraw_core::nodes::nodes(&(s.transform * path.clone()))
+        .into_iter()
+        .filter(|n| {
+            (n.pos - Point::new(60.0, 40.0)).hypot() < 1e-6 || (n.pos - Point::new(10.0, 10.0)).hypot() < 1e-6
+        })
+        .map(|n| (id, n.index))
+        .collect();
+    assert_eq!(chosen.len(), 2);
+    app.node_selection = chosen;
+    app.node_transform = crate::node_edit::NodeTransformMode::StretchScale;
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let (_, h) = app
+        .node_transform_handles()
+        .into_iter()
+        .find(|(h, _)| *h == crate::app::Handle::E)
+        .expect("the right handle");
+    // Grabbed a pixel off the handle's centre, let go two pixels short of
+    // the other object's side.
+    let from = app.view.to_screen(h) + egui::vec2(1.0, 1.0);
+    let to = app.view.to_screen(Point::new(80.0, h.y)) + egui::vec2(-1.0, 1.0);
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    let mut xs: Vec<f64> = app
+        .selected_node_points()
+        .into_iter()
+        .map(|(_, _, p)| p.x)
+        .collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    assert!((xs[0] - 10.0).abs() < 1e-6, "{xs:?}");
+    assert!((xs[1] - 80.0).abs() < 1e-6, "the node stops on the other object: {xs:?}");
+}
