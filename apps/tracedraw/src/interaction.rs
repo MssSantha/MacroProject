@@ -3611,6 +3611,12 @@ impl App {
     fn pick_drag_to(&mut self, p: Point, mods: Modifiers) {
         // The Windows standard keys (Options > Tools > Pick, #1436).
         let mods = self.pick_mods(mods);
+        if let Drag::Scale {
+            mods: scale_mods, ..
+        } = &mut self.drag
+        {
+            *scale_mods = crate::app::HandleMods::of(mods);
+        }
         if let Drag::ShadowHandle {
             handle,
             grab,
@@ -3806,10 +3812,7 @@ impl App {
                 *touching = mods.alt != self.settings.marquee_touching;
             }
             Drag::Scale {
-                current,
-                mods: m,
-                snapped,
-                ..
+                current, snapped, ..
             } => {
                 // The handle snaps to other objects, guidelines, the grid
                 // and the page, and to where the selection stood once away
@@ -3817,7 +3820,6 @@ impl App {
                 // changes.
                 *current = snapped_handle;
                 *snapped = scale_snapped;
-                *m = crate::app::HandleMods::of(mods);
             }
             Drag::Skew {
                 current, mods: m, ..
