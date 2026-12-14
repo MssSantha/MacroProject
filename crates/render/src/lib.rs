@@ -168,6 +168,32 @@ struct PageBounds {
     /// list, without asking each object (#4334). `None` for an object
     /// that is tested as before (it can paint anywhere).
     top: std::collections::HashMap<tracedraw_core::LayerId, Vec<Option<Rect>>>,
+    /// The reach of top-level objects with a live contour and a shadow,
+    /// worked out by the first band that needs it (#6297). `None` for one
+    /// whose steps draw nothing.
+    contour_reach: std::collections::HashMap<ShapeId, std::sync::OnceLock<Option<ContourReach>>>,
+}
+
+/// Where an object with a live contour paints, page mm: its steps, and
+/// the two boxes its one shadow is measured on (see [`cast_boxes`]).
+#[derive(Clone, Copy)]
+struct ContourReach {
+    steps: Rect,
+    cast: Rect,
+    extent: Rect,
+}
+
+impl ContourReach {
+    fn of(shape: &Shape) -> Option<ContourReach> {
+        let ev = tracedraw_core::live::evaluate(shape);
+        // With no step the object is drawn alone, with its own shadow.
+        if !casts_whole(&ev) {
+            return None;
+        }
+        let steps = ev.below.iter().chain(&ev.above).map(Shape::bounds).reduce(|a, b| a.union(b))?;
+        let (cast, extent) = cast_boxes(shape, Affine::IDENTITY)?;
+        Some(ContourReach { steps, cast, extent })
+    }
 }
 
 impl PageBounds {
@@ -289,6 +315,9 @@ fn page_bounds_in(layers: &[PaintLayer<'_>], symbols: &[tracedraw_core::Symbol])
         let borrowed = layer.visible && matches!(layer, std::borrow::Cow::Borrowed(_));
         let mut top = Vec::with_capacity(layer.shapes.len());
         for s in &layer.shapes {
+            if s.shadow.is_some() && matches!(s.effects.as_slice(), [tracedraw_core::live::Effect::Contour { .. }]) {
+                map.contour_reach.entry(s.id).or_default();
+            }
             top.push(match bounds_walk(s, Affine::IDENTITY, &mut map, symbols, borrowed) {
                 Reach::Inside(r) => Some(r),
                 // Hidden: [`Renderer::out_of_sight`] says so at once.
@@ -2660,6 +2689,8 @@ impl Renderer<'_> {
             [Effect::GaussianBlur { radius, pins }] if radius.is_finite() && pins.is_empty() => {
                 3 * (radius * self.zoom).round().clamp(0.0, 64.0) as u32 + 1
             }
+            // Its steps are measured below, as they are drawn.
+            [Effect::Contour { .. }] => 0,
             _ => return false,
         };
         let Some(shadow) = shape.shadow.as_ref() else {
@@ -2705,6 +2736,10 @@ impl Renderer<'_> {
             return false;
         }
 
+        if matches!(shape.effects.as_slice(), [Effect::Contour { .. }]) {
+            return self.contour_steps_and_shadow_miss_band(shape, shadow, pad);
+        }
+
         // The drop shadow uses the same outline reach and pixel allocation.
         // On a flat shadow the silhouette transform only uses the offset.
         shadow.opacity <= 0.0
@@ -2718,6 +2753,33 @@ impl Renderer<'_> {
                     w.saturating_add(2 * extra), h.saturating_add(2 * extra),
                 ).is_none()
             })
+    }
+
+    /// Whether the steps of a live contour and the one shadow of all of it
+    /// miss the band (#6297), for a top-level object of
+    /// [`Self::flat_vector_shadow_misses_band`] whose own outline already
+    /// does. The steps are measured as they are drawn, grown by `pad`
+    /// pixels for their outline and smoothed edge, and the shadow as
+    /// `draw_group_shadow` allocates its pixels. False when unsure.
+    fn contour_steps_and_shadow_miss_band(
+        &self,
+        shape: &Shape,
+        shadow: &tracedraw_core::Shadow,
+        pad: f64,
+    ) -> bool {
+        let Some(&Some(reach)) = self
+            .bounds
+            .and_then(|b| b.contour_reach.get(&shape.id))
+            .map(|slot| slot.get_or_init(|| ContourReach::of(shape)))
+        else {
+            return false;
+        };
+        let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        let steps = self.screen.transform_rect_bbox(reach.steps).inflate(pad, pad);
+        steps.is_finite()
+            && (steps.x1 < 0.0 || steps.x0 > f64::from(w) || steps.y1 < 0.0 || steps.y0 > f64::from(h))
+            && (shadow.opacity <= 0.0
+                || shadow_pixels_over(shadow, reach.cast, reach.extent, self.screen, self.zoom, w, h).is_none())
     }
 
     /// Where a plain object (no group or clip frame) inside `parent` can
