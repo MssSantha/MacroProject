@@ -1,6 +1,7 @@
 //! Appearance of the bounded first-sheet preview. Keep the original workbook untouched.
 use super::{cell_address, parse_range_xml, CellRange};
 use roxmltree::Node;
+use tracedraw_core::{CellBorders, Color, EdgeBorder, Stroke, TextAlign, VerticalAlign};
 
 type Rgb = [u8; 3];
 
@@ -19,10 +20,15 @@ pub struct PreviewFont {
 pub struct PreviewStyle {
     pub font: usize,
     pub fill: Option<Rgb>,
+    pub align: Option<TextAlign>,
+    pub valign: Option<VerticalAlign>,
+    pub border: usize,
 }
 
 #[derive(Default)]
 pub struct Preview {
+    pub hide_grid: bool,
+    pub borders: Vec<CellBorders>,
     pub drawings: Vec<super::Drawing>,
     /// True when the used rectangle exceeds the safe preview budget.
     pub clipped: bool,
@@ -174,6 +180,43 @@ impl Preview {
                 color(child(pat, "fgColor")?)
             })
             .collect();
+        let edge = |border: Node, name| {
+            let Some(side) = child(border, name) else {
+                return EdgeBorder::Table;
+            };
+            let kind = side.attribute("style").unwrap_or("none");
+            let pixels = match kind {
+                "hair" => 0.5,
+                "thin" | "dotted" | "dashed" | "dashDot" | "dashDotDot" => 1.0,
+                "medium" | "mediumDashed" | "mediumDashDot" | "mediumDashDotDot"
+                | "slantDashDot" => 2.0,
+                "thick" | "double" => 3.0,
+                _ => return EdgeBorder::Table,
+            };
+            let [r, g, b] = child(side, "color").and_then(color).unwrap_or_default();
+            let mut stroke = Stroke::hairline(Color::rgb8(r, g, b));
+            stroke.width = pixels * 25.4 / 96.0;
+            stroke.dash = match kind {
+                "dotted" => vec![1., 1.],
+                "dashed" | "mediumDashed" => vec![3., 2.],
+                "dashDot" | "mediumDashDot" | "slantDashDot" => vec![3., 2., 1., 2.],
+                "dashDotDot" | "mediumDashDotDot" => vec![3., 2., 1., 2., 1., 2.],
+                _ => Vec::new(),
+            };
+            EdgeBorder::Stroke(Box::new(stroke))
+        };
+        self.borders = child(root, "borders")
+            .into_iter()
+            .flat_map(|n| n.children())
+            .filter(|n| n.has_tag_name("border"))
+            .take(65536)
+            .map(|n| CellBorders {
+                top: edge(n, "top"),
+                bottom: edge(n, "bottom"),
+                left: edge(n, "left"),
+                right: edge(n, "right"),
+            })
+            .collect();
         let bases: Vec<_> = child(root, "cellStyleXfs")
             .into_iter()
             .flat_map(|n| n.children())
@@ -199,7 +242,23 @@ impl Preview {
                         .and_then(|v| v.parse::<usize>().ok())
                         .unwrap_or(0)
                 };
+                let alignment = child(xf, "alignment")
+                    .filter(|_| !matches!(xf.attribute("applyAlignment"), Some("0" | "false")))
+                    .or_else(|| base.and_then(|n| child(*n, "alignment")));
                 self.styles.push(PreviewStyle {
+                    border: id("borderId", "applyBorder"),
+                    align: match alignment.and_then(|n| n.attribute("horizontal")) {
+                        Some("left") => Some(TextAlign::Left),
+                        Some("center" | "centerContinuous") => Some(TextAlign::Center),
+                        Some("right") => Some(TextAlign::Right),
+                        Some("justify" | "distributed") => Some(TextAlign::Justify),
+                        _ => None,
+                    },
+                    valign: match alignment.and_then(|n| n.attribute("vertical")) {
+                        Some("top") => Some(VerticalAlign::Top),
+                        Some("center") => Some(VerticalAlign::Center),
+                        _ => None,
+                    },
                     font: id("fontId", "applyFont"),
                     fill: fills.get(id("fillId", "applyFill")).copied().flatten(),
                 });
@@ -208,6 +267,12 @@ impl Preview {
     }
 
     pub(super) fn grid(&mut self, root: Node, range: CellRange, columns: &[Option<usize>]) {
+        self.hide_grid = matches!(
+            child(root, "sheetViews")
+                .and_then(|n| child(n, "sheetView"))
+                .and_then(|n| n.attribute("showGridLines")),
+            Some("0" | "false")
+        );
         let defaults = child(root, "sheetFormatPr");
         self.widths =
             vec![defaults.and_then(|n| dimension(n, "defaultColWidth", 256.0)); range.width()];
@@ -288,18 +353,26 @@ impl Preview {
         }
     }
 
+    fn visible_blank(&self, style: &PreviewStyle) -> bool {
+        style.fill.is_some()
+            || self
+                .borders
+                .get(style.border)
+                .is_some_and(|b| !b.is_default())
+    }
+
     pub(super) fn finish(&mut self, mut rows: Vec<Vec<String>>) -> Result<(), String> {
         let mut height = 0;
         let mut width = 0;
         for (y, row) in rows.iter().enumerate() {
             for (x, text) in row.iter().enumerate() {
-                let filled = self
+                let styled = self
                     .indices
                     .get(y)
                     .and_then(|r| r.get(x))
                     .and_then(|i| self.styles.get(*i))
-                    .is_some_and(|s| s.fill.is_some());
-                if !text.is_empty() || (filled && self.explicit.contains(&(y, x))) {
+                    .is_some_and(|s| self.visible_blank(s));
+                if !text.is_empty() || (styled && self.explicit.contains(&(y, x))) {
                     height = height.max(y + 1);
                     width = width.max(x + 1);
                 }
@@ -347,12 +420,12 @@ pub(super) fn used(data: Node, view: &mut Preview) -> Result<CellRange, String> 
                 None => next_col,
             };
             next_col = x + 1;
-            let filled = cell
+            let styled = cell
                 .attribute("s")
                 .and_then(|s| s.parse::<usize>().ok())
                 .and_then(|i| view.styles.get(i))
-                .is_some_and(|s| s.fill.is_some());
-            if !filled
+                .is_some_and(|s| view.visible_blank(s));
+            if !styled
                 && !cell.descendants().any(|n| {
                     (n.has_tag_name("v") || n.has_tag_name("t") || n.has_tag_name("f"))
                         && n.text().is_some_and(|s| !s.is_empty())
@@ -407,4 +480,46 @@ pub(super) fn used(data: Node, view: &mut Preview) -> Result<CellRange, String> 
         bottom: top + height - 1,
         right: left + width - 1,
     })
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+    #[test]
+    fn inherited_edges_and_alignment_respect_disabled_overrides() {
+        let xml = r#"<styleSheet>
+          <borders><border/><border><top style="mediumDashed"><color rgb="FF123456"/></top><right style="invalid"/></border></borders>
+          <cellStyleXfs><xf borderId="1"><alignment horizontal="center" vertical="top"/></xf></cellStyleXfs>
+          <cellXfs><xf xfId="0" borderId="0" applyBorder="0" applyAlignment="false"><alignment horizontal="left"/></xf>
+          <xf borderId="999"><alignment horizontal="invalid"/></xf></cellXfs>
+        </styleSheet>"#;
+        let mut view = Preview::default();
+        view.read_styles(parse_range_xml(xml, "styles").unwrap().root_element(), None);
+        let style = view.styles[0];
+        assert_eq!(style.align, Some(TextAlign::Center));
+        assert_eq!(style.valign, Some(VerticalAlign::Top));
+        let borders = &view.borders[style.border];
+        assert_eq!(borders.right, EdgeBorder::Table);
+        let EdgeBorder::Stroke(s) = &borders.top else {
+            panic!()
+        };
+        assert_eq!(s.color, Color::rgb8(18, 52, 86));
+        assert_eq!(s.dash, vec![3., 2.]);
+        assert!(view.borders.get(view.styles[1].border).is_none());
+        assert_eq!(view.styles[1].align, None);
+        let doc = parse_range_xml(
+            r#"<sheetData><row r="2"><c r="C2" s="0"/><c r="D2" s="1"/></row></sheetData>"#,
+            "sheet",
+        )
+        .unwrap();
+        let range = used(doc.root_element(), &mut view).unwrap();
+        assert_eq!(
+            (range.top, range.left, range.bottom, range.right),
+            (1, 2, 1, 2)
+        );
+        view.indices = vec![vec![0, 1]];
+        view.explicit.insert((0, 0));
+        view.finish(vec![vec![String::new(); 2]]).unwrap();
+        assert_eq!(view.rows[0].len(), 1);
+    }
 }

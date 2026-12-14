@@ -1,5 +1,7 @@
 //! Convert spreadsheet preview measurements to the document's millimetres.
-use tracedraw_core::{Color, Fill, Point, Rect, Stroke, Table, TextAlign, TextSpan};
+use tracedraw_core::{
+    Color, EdgeBorder, Fill, Point, Rect, Stroke, Table, TextAlign, TextSpan, VerticalAlign,
+};
 use tracedraw_io::xlsx::{Preview, PreviewFont};
 
 fn solid([r, g, b]: [u8; 3]) -> Fill {
@@ -68,7 +70,7 @@ pub(super) fn table(view: Preview, center: Point) -> Table {
         Rect::new(0.0, 0.0, 1.0, 1.0),
         height as u32,
         width as u32,
-        Some(Stroke::hairline(Color::BLACK)),
+        (!view.hide_grid).then(|| Stroke::hairline(Color::rgb8(212, 212, 212))),
     );
     table.padding = 0.0;
     table.col_widths = view.widths.iter().map(|w| column_mm(*w, digit)).collect();
@@ -103,14 +105,58 @@ pub(super) fn table(view: Preview, center: Point) -> Table {
         if covered.get(r * width + c) == Some(&true) {
             return false;
         }
-        let style = view
-            .indices
-            .get(r)
-            .and_then(|row| row.get(c))
-            .and_then(|i| view.styles.get(*i))
-            .copied()
-            .unwrap_or_default();
+        let style_at = |row: usize, col: usize| {
+            view.indices
+                .get(row)
+                .and_then(|v| v.get(col))
+                .and_then(|i| view.styles.get(*i))
+                .copied()
+                .unwrap_or_default()
+        };
+        let borders_at = |row, col| view.borders.get(style_at(row, col).border);
+        let style = style_at(r, c);
         cell.fill = style.fill.map(solid);
+        cell.align = style.align.unwrap_or_else(|| {
+            if view.numeric.contains(&(r, c)) {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            }
+        });
+        cell.valign = style.valign.unwrap_or(VerticalAlign::Bottom);
+        let last_row = r + cell.row_span as usize - 1;
+        let last_col = c + cell.col_span as usize - 1;
+        let edges = &mut cell.borders;
+        if let Some(borders) = borders_at(r, c) {
+            edges.clone_from(borders);
+        }
+        // A merged range can store its outline on the covered cells.
+        if last_col > c || last_row > r {
+            for col in c..=last_col {
+                if edges.top == EdgeBorder::Table {
+                    if let Some(b) = borders_at(r, col) {
+                        edges.top.clone_from(&b.top);
+                    }
+                }
+                if edges.bottom == EdgeBorder::Table {
+                    if let Some(b) = borders_at(last_row, col) {
+                        edges.bottom.clone_from(&b.bottom);
+                    }
+                }
+            }
+            for row in r..=last_row {
+                if edges.left == EdgeBorder::Table {
+                    if let Some(b) = borders_at(row, c) {
+                        edges.left.clone_from(&b.left);
+                    }
+                }
+                if edges.right == EdgeBorder::Table {
+                    if let Some(b) = borders_at(row, last_col) {
+                        edges.right.clone_from(&b.right);
+                    }
+                }
+            }
+        }
         if let Some(text) = view
             .rows
             .get(r)
@@ -121,12 +167,57 @@ pub(super) fn table(view: Preview, center: Point) -> Table {
                 text,
                 view.fonts.get(style.font).or_else(|| view.fonts.first()),
             )];
-            if view.numeric.contains(&(r, c)) {
-                cell.align = TextAlign::Right;
-            }
         }
         true
     });
+    // A shared edge prefers the lower or right cell. Leave its default
+    // intact when the opposite side carries an explicit border.
+    if !view.hide_grid && table.cells.iter().any(|cell| cell.fill.is_some()) {
+        let mut right = vec![false; covered.len()];
+        let mut bottom = vec![false; covered.len()];
+        for cell in &table.cells {
+            let (r, c) = (cell.row as usize, cell.col as usize);
+            let end = r + cell.row_span as usize;
+            let last = c + cell.col_span as usize;
+            if matches!(cell.borders.right, EdgeBorder::Stroke(_)) {
+                for y in r..end {
+                    if let Some(flag) = right.get_mut(y * width + last - 1) {
+                        *flag = true;
+                    }
+                }
+            }
+            if matches!(cell.borders.bottom, EdgeBorder::Stroke(_)) {
+                if let Some(flags) = bottom.get_mut((end - 1) * width + c..(end - 1) * width + last)
+                {
+                    flags.fill(true);
+                }
+            }
+        }
+        for cell in table.cells.iter_mut().filter(|cell| cell.fill.is_some()) {
+            let (r, c) = (cell.row as usize, cell.col as usize);
+            let b = &mut cell.borders;
+            if b.left == EdgeBorder::Table
+                && (c == 0
+                    || !(r..r + cell.row_span as usize)
+                        .any(|y| right.get(y * width + c - 1) == Some(&true)))
+            {
+                b.left = EdgeBorder::None;
+            }
+            if b.top == EdgeBorder::Table
+                && (r == 0
+                    || !(c..c + cell.col_span as usize)
+                        .any(|x| bottom.get((r - 1) * width + x) == Some(&true)))
+            {
+                b.top = EdgeBorder::None;
+            }
+            if b.bottom == EdgeBorder::Table {
+                b.bottom = EdgeBorder::None;
+            }
+            if b.right == EdgeBorder::Table {
+                b.right = EdgeBorder::None;
+            }
+        }
+    }
     table
 }
 
@@ -153,11 +244,31 @@ mod tests {
         view.styles.push(tracedraw_io::xlsx::PreviewStyle {
             font: 0,
             fill: Some([40, 50, 60]),
+            align: Some(TextAlign::Center),
+            valign: Some(VerticalAlign::Center),
+            ..Default::default()
         });
-        view.indices = vec![vec![0; 2]; 2];
+        view.styles.push(tracedraw_io::xlsx::PreviewStyle {
+            border: 1,
+            ..Default::default()
+        });
+        view.borders.push(Default::default());
+        let line = EdgeBorder::Stroke(Box::new(Stroke::hairline(Color::BLACK)));
+        view.borders.push(tracedraw_core::CellBorders {
+            right: line.clone(),
+            ..Default::default()
+        });
+        view.indices = vec![vec![0, 1], vec![1, 0]];
+        view.numeric.insert((0, 0));
         view.merges.push([0, 0, 0, 1]);
         let t = table(view, Point::new(50.0, 40.0));
         assert_eq!(t.cells.len(), 3);
+        assert_eq!(t.cells[0].align, TextAlign::Center);
+        assert_eq!(t.cells[0].valign, VerticalAlign::Center);
+        assert_eq!(t.cells[0].borders.right, line);
+        assert_eq!(t.cells[0].borders.bottom, EdgeBorder::None);
+        assert_eq!(t.cells[2].borders.left, EdgeBorder::Table);
+        assert_eq!(t.cells[1].valign, VerticalAlign::Bottom);
         assert_eq!(t.cells[0].col_span, 2);
         assert_eq!(t.cells[0].fill, Some(solid([40, 50, 60])));
         let s = &t.cells[0].text[0];

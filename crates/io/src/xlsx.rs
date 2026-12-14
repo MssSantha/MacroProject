@@ -1159,10 +1159,11 @@ mod tests {
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                r#"<worksheet><sheetFormatPr defaultRowHeight="15" defaultColWidth="9"/><cols><col min="2" max="3" width="17"/></cols><sheetData><row r="1" ht="28"><c r="A1" s="1" t="inlineStr"><is><t>Title</t></is></c></row><row r="3"><c r="B3" s="1"/></row></sheetData><mergeCells><mergeCell ref="A1:C2"/><mergeCell ref="B2:D3"/><mergeCell ref="bad"/></mergeCells></worksheet>"#,
+                r#"<worksheet><sheetViews><sheetView showGridLines="0"/></sheetViews><sheetFormatPr defaultRowHeight="15" defaultColWidth="9"/><cols><col min="2" max="3" width="17"/></cols><sheetData><row r="1" ht="28"><c r="A1" s="1" t="inlineStr"><is><t>Title</t></is></c></row><row r="3"><c r="B3" s="1"/></row></sheetData><mergeCells><mergeCell ref="A1:C2"/><mergeCell ref="B2:D3"/><mergeCell ref="bad"/></mergeCells></worksheet>"#,
             ),
         ]);
         let p = preview(&bytes).unwrap();
+        assert!(p.hide_grid);
         assert_eq!(p.rows[0][0], "Title");
         assert_eq!(p.widths, [Some(9.0), Some(17.0), Some(17.0)]);
         assert_eq!(p.heights_pt, [Some(28.0), Some(15.0), Some(15.0)]);

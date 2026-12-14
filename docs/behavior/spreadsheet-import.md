@@ -120,3 +120,15 @@ are not reproduced. A missing cache can leave a chart without a preview.
 The attached workbook is retained. Limits per worksheet are 48 anchors,
 24 MiB of asset data and 16 million decoded pixels. Each chart uses up
 to 12 series, 512 points per series and 160 text labels.
+
+### Worksheet cell appearance
+
+The embedded preview uses the first sheet view's grid visibility. A solid
+fill suppresses grid lines. Explicit borders remain visible with the grid
+off. Border widths use 0.5, 1, 2 or 3 pixels at 96 dpi. Double lines use a
+single thick stroke. Diagonal borders are omitted. Each merged side uses
+one stroke, preferring the anchor and then the first styled perimeter edge.
+
+General alignment puts numbers on the right and text on the left. The
+vertical default is bottom. Cell styles can override both directions.
+Center across selection is approximated by centering within the cell.
