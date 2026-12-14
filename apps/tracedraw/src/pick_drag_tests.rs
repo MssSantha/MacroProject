@@ -3236,6 +3236,119 @@ fn scale_handles_snap_to_other_objects_not_to_the_selection() {
 }
 
 #[test]
+fn a_text_corner_only_snaps_to_guides_its_scale_can_reach() {
+    use tracedraw_core::document::{Guide, GuideLine};
+
+    let ctx = crate::theme::ui_context();
+    let mut app = App::headless();
+    app.show_welcome = false;
+    let id = app
+        .new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new(
+                "Hello there",
+                "sans-serif",
+                24.0,
+            )],
+            origin: Point::new(50.0, 120.0),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        })
+        .expect("artistic text");
+    app.set_tool(Tool::Pick);
+    app.select(vec![id]);
+    let mods = Modifiers::NONE;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), mods);
+    }
+    app.zoom_to_page();
+    frame(&ctx, &mut app, Vec::new(), mods);
+
+    app.snap.objects = false;
+    app.snap.page = false;
+    app.snap.guides = true;
+    app.snap.dynamic_guides = true;
+    app.settings.snap.dynamic.angles = vec![0.0];
+    let start = app.selection_bounds().expect("text bounds");
+    assert!(start.width() > 3.0 * start.height());
+    let corner = Point::new(start.x1, start.y1);
+    let diagonal = corner - Point::new(start.x0, start.y0);
+    let along = diagonal / diagonal.hypot();
+    let target = corner + diagonal * 0.6;
+    let tol = app.snap_tolerance();
+    let page = app.page;
+    app.run(tracedraw_core::Command::AddGuide {
+        page,
+        guide: Guide::horizontal(target.y),
+    });
+    app.guide_anchors
+        .borrow_mut()
+        .push(Point::new(target.x - 5.0 * tol, target.y));
+    let handle_at = handle(&app, Handle::NE);
+    let pointer_at =
+        |app: &App, p| handle_at + (app.view.to_screen(p) - app.view.to_screen(corner));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(handle_at)], mods);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(handle_at, true, PointerButton::Primary, mods)],
+        mods,
+    );
+    let preview = |app: &App| app.preview_transform_of(&app.drag).expect("scale preview") * corner;
+
+    for document_guide in [true, false] {
+        app.snap.guides = document_guide;
+        // The pointer touches the guide, but reaching it would move
+        // the proportional preview by more than the snap radius.
+        let far = target + Vec2::new(4.0 * tol, 0.0);
+        let pointer = pointer_at(&app, far);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(pointer)], mods);
+        assert!(
+            (preview(&app) - target).hypot() > 3.0 * tol,
+            "the preview jumped to a guide outside its snap radius"
+        );
+        assert!(app.snapped_guides().is_empty());
+        assert!(app.live_guides.borrow().dynamic.is_none());
+
+        // Move out and back across the line, including a frame without
+        // pointer movement. The actual corner stays on the guide.
+        for offset in [-0.6, 0.0, 0.6, 0.0, -0.6] {
+            let pointer = pointer_at(&app, target + along * (offset * tol));
+            frame(&ctx, &mut app, vec![Event::PointerMoved(pointer)], mods);
+            frame(&ctx, &mut app, Vec::new(), mods);
+            assert!((preview(&app) - target).hypot() < 1e-6);
+            if document_guide {
+                assert_eq!(
+                    app.snapped_guides(),
+                    vec![GuideLine::Horizontal { y: target.y }]
+                );
+                assert!(app.live_guides.borrow().dynamic.is_none());
+            } else {
+                let hit = app.live_guides.borrow().dynamic.expect("dynamic guide");
+                assert!((hit.point - preview(&app)).hypot() < 1e-6);
+            }
+        }
+    }
+
+    app.snap.guides = true;
+    app.snap.off = true;
+    let free = target + along * (0.5 * tol);
+    let pointer = pointer_at(&app, free);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(pointer)], mods);
+    assert!((preview(&app) - free).hypot() < 0.001);
+    assert!(app.snapped_guides().is_empty());
+    assert!(app.live_guides.borrow().is_empty());
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(pointer, false, PointerButton::Primary, mods)],
+        mods,
+    );
+    assert!(matches!(app.drag, Drag::None));
+}
+
+#[test]
 fn plus_duplicates_in_place_and_edits_nodes_in_the_shape_tool() {
     let (ctx, mut app, id) = setup();
     let n = shape_count(&app);
