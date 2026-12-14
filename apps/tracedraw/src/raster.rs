@@ -643,11 +643,10 @@ pub struct Raster {
     /// picture of it is followed by a full-quality one once the view
     /// rests (#4902).
     draft_fills: Option<(u64, PageId, bool)>,
-    /// What the page's objects cover (page mm), with the revision it was
-    /// measured at: a page beside the current one shows its objects off
-    /// the page too, and measuring them every frame would cost time
-    /// (#2055).
-    pub content: Option<(u64, Option<tracedraw_core::geometry::Rect>)>,
+    /// What the page's objects cover (page mm), keyed by revision and
+    /// page: navigating to another spread can reuse the current raster
+    /// for a different page without changing the drawing.
+    pub content: Option<(u64, PageId, Option<tracedraw_core::geometry::Rect>)>,
     /// The copy of the drawing the last render on a thread took, with
     /// its revision: the next renders of the same drawing (every step of
     /// a zoom) share it instead of copying the drawing again on the
