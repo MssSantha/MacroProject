@@ -4885,6 +4885,60 @@ fn panning_with_the_middle_button_while_drawing_a_shape_goes_on() {
     assert_ne!(app.selection[0], id);
 }
 
+/// While Select Pages is on in the Multipage View, the middle button still
+/// pans; Esc, or a tool chosen, ends choosing pages, so clicks pick
+/// objects again (#6324).
+#[test]
+fn choosing_pages_leaves_the_middle_button_and_ends_with_esc_or_a_tool() {
+    let (ctx, mut app, _) = setup();
+    app.run(tracedraw_core::Command::AddPage {
+        name: None,
+        size: tracedraw_core::geometry::Size::new(210.0, 297.0),
+        layer: None,
+    });
+    app.goto_page(0);
+    app.set_page_picking(true);
+    assert!(app.multipage && app.page_batch.picking);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let none = Modifiers::NONE;
+    let mid = app.view.to_screen(Point::new(100.0, 150.0));
+    let pan_before = app.view.to_screen(Point::new(0.0, 0.0));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(mid)], none);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(mid, true, PointerButton::Middle, none)],
+        none,
+    );
+    let panned = mid + egui::vec2(-60.0, -40.0);
+    for i in 1..=3 {
+        let p = mid + (panned - mid) * (i as f32 / 3.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(p)], none);
+    }
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(panned, false, PointerButton::Middle, none)],
+        none,
+    );
+    let pan_after = app.view.to_screen(Point::new(0.0, 0.0));
+    assert!(
+        (pan_after - pan_before).length() > 30.0,
+        "the middle drag pans: {pan_before:?} {pan_after:?}"
+    );
+    assert!(app.page_batch.picking, "panning keeps choosing pages");
+    // Esc ends it.
+    frame(&ctx, &mut app, vec![key(egui::Key::Escape, none)], none);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::Escape, none)], none);
+    assert!(!app.page_batch.picking, "Esc ends choosing pages");
+    // So does a tool chosen.
+    app.set_page_picking(true);
+    app.choose_tool(Tool::Pick);
+    assert!(!app.page_batch.picking, "a tool chosen ends choosing pages");
+}
+
 /// #1929: the Polygon tool dragged with Ctrl draws a regular polygon,
 /// every side the same length, not a polygon stretched to fill the
 /// square Ctrl holds the drag to (as wide as high); without Ctrl the
