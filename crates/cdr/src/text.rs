@@ -305,6 +305,9 @@ pub(crate) struct RunStyle {
     /// character section turns on (`smcp`, `c2sc`, `titl`... "1" on);
     /// `Some` once one of them is named, also when none is on (#5578).
     pub caps_features: Option<Vec<&'static str>>,
+    /// Version 22+ style strings: the axes of a variable font set on the
+    /// text (`font_axes`), as (tag, value) (#6364).
+    pub font_axes: Option<Vec<(String, f64)>>,
     /// Version 16+ character records: the letter's range kerning, as a
     /// fraction of the width of the space character (#5578).
     pub range_kern: Option<f64>,
@@ -521,6 +524,12 @@ impl RunStyle {
                 .caps_features
                 .clone()
                 .or_else(|| base.caps_features.clone()),
+            // The axes belong to the font they came with.
+            font_axes: if self.font_id.is_some() || self.family.is_some() {
+                self.font_axes.clone()
+            } else {
+                self.font_axes.clone().or_else(|| base.font_axes.clone())
+            },
             range_kern: self.range_kern.or(base.range_kern),
             char_shift: self.char_shift.or(base.char_shift),
             // A style naming its own font sets it for every script; one
@@ -608,6 +617,8 @@ impl RunStyle {
             s.font_id = a.font_id;
             s.family = a.family.clone();
             s.charset = a.charset.or(s.charset);
+            // The Latin font's axes are not this font's.
+            s.font_axes = None;
         }
         s.size_pt = a.size_pt.or(s.size_pt);
         s.flags = a.flags.or(s.flags);
@@ -2529,7 +2540,11 @@ fn apply_style_key(s: &mut RunStyle, key: &str, value: &Json) {
     } else if k.contains("axes") {
         // `font_axes`: the axes of a variable font, not a font's name
         // (#1238: read as the name, every such text lost its font and
-        // the missing fonts box listed the axes instead). Not read.
+        // the missing fonts box listed the axes instead); the values set
+        // on the text (#6364).
+        if let Json::Str(t) = value {
+            s.font_axes = Some(font_axes(t));
+        }
     } else if k.contains("font") || k.contains("family") || k.contains("face") {
         match value {
             Json::Num(n) if *n >= 0.0 && *n <= u16::MAX as f64 => s.font_id = Some(*n as u16),
@@ -2543,6 +2558,41 @@ fn apply_style_key(s: &mut RunStyle, key: &str, value: &Json) {
             _ => {}
         }
     }
+}
+
+/// The axes of `font_axes` (#6364): each entry is
+/// `<10>TAG<29>TAG flag value min max default `, the tag a big-endian
+/// number of its four letters (2003072104 is `wdth`), as the files of
+/// version 24 hold them (a width of 87.5 between 75 and 100, default
+/// 100). Axes at their default are left out; entries that do not read
+/// are skipped.
+pub(crate) fn font_axes(t: &str) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = Vec::new();
+    for entry in t.split("<10>").skip(1) {
+        let Some((_, rest)) = entry.split_once("<29>") else {
+            continue;
+        };
+        let mut words = rest.split_whitespace();
+        let Some(tag) = words.next().and_then(|w| w.parse::<u32>().ok()) else {
+            continue;
+        };
+        let tag = tag.to_be_bytes();
+        if !tag.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            continue;
+        }
+        let tag = String::from_utf8_lossy(&tag).trim_end().to_string();
+        let nums: Vec<f64> = words.map_while(|w| w.parse::<f64>().ok()).collect();
+        let Some(&value) = nums.get(1).filter(|v| v.is_finite()) else {
+            continue;
+        };
+        if tag.is_empty() || nums.get(4).is_some_and(|d| (d - value).abs() < 1e-9) {
+            continue;
+        }
+        if out.len() < 16 && !out.iter().any(|(t, _)| *t == tag) {
+            out.push((tag, value));
+        }
+    }
+    out
 }
 
 fn apply_style_object(s: &mut RunStyle, obj: &Json, depth: usize) {
@@ -4047,6 +4097,26 @@ mod tests {
             ));
             assert_eq!(s.family.as_deref(), Some("Example Serif"), "{axes:?}");
             assert_eq!(s.font_id, None, "{axes:?}");
+        }
+    }
+
+    /// #6364: the axes set on a text in a variable font are read from
+    /// `font_axes`, each entry's flag, value, minimum, maximum and
+    /// default: the width at 87.5 is kept, the weight at its default
+    /// 400 is left out.
+    #[test]
+    fn font_axes_give_the_values_set_on_the_text() {
+        let s = parse_style_string(
+            r#"{"character":{"latin":{"font":"Bahnschrift","font_axes":"<10>2003072104<29>2003072104 0 87.5 75 100 100 <10>2003265652<29>2003265652 0 400 300 700 400 ","size":"136823"}}}"#,
+        );
+        assert_eq!(s.family.as_deref(), Some("Bahnschrift"));
+        assert_eq!(s.font_axes, Some(vec![("wdth".to_string(), 87.5)]));
+        assert_eq!(
+            font_axes("<10>2003265652<29>2003265652 0 650 300 700 400 "),
+            vec![("wght".to_string(), 650.0)]
+        );
+        for odd in ["", "7", "<", "<10>x<29>y 0 1", "<10>2003265652<29>2003265652 0"] {
+            assert!(font_axes(odd).is_empty(), "{odd:?}");
         }
     }
 

@@ -2927,6 +2927,10 @@ impl<'a> Ctx<'a> {
                 span.set_feature(tag, Some(true));
             }
         }
+        // A variable font's axes set on the text (#6364).
+        for (tag, value) in style.font_axes.iter().flatten() {
+            span.set_variation(tag, Some(*value));
+        }
         // Range kerning (#5578), kept as a fraction of the space, the
         // span's as a share of the em: the space of the common sans faces
         // is 0.278 em wide.
