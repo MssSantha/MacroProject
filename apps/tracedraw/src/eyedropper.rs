@@ -2914,6 +2914,7 @@ mod tests {
     fn attributes_eyedropper_copies_transparency() {
         use tracedraw_core::live::MergeMode;
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         let a = rect(&mut app, Rect::new(0.0, 0.0, 10.0, 10.0));
         let b = rect(&mut app, Rect::new(40.0, 0.0, 50.0, 10.0));
         let c = rect(&mut app, Rect::new(80.0, 0.0, 90.0, 10.0));

@@ -180,6 +180,35 @@ pub(crate) fn clipboard_events(events: &[egui::Event]) -> (bool, bool, Option<St
     out
 }
 
+/// Shift+Delete cuts and Ctrl+Insert copies everywhere, in a text being
+/// typed as on the drawing. The windowing layer turns them into a cut and
+/// a copy request on Windows only; elsewhere Shift+Delete came as Delete,
+/// so the text or the objects were deleted and nothing reached the
+/// clipboard (#6306). `windows`: the layer already did it.
+pub fn clipboard_keys(raw: &mut egui::RawInput, windows: bool) {
+    if windows {
+        return;
+    }
+    for e in raw.events.iter_mut() {
+        if let egui::Event::Key {
+            key,
+            pressed: true,
+            modifiers: m,
+            ..
+        } = e
+        {
+            let ctrl = m.ctrl || m.command;
+            let cut = *key == egui::Key::Delete && m.shift && !ctrl && !m.alt;
+            let copy = *key == egui::Key::Insert && ctrl && !m.shift && !m.alt;
+            if cut {
+                *e = egui::Event::Cut;
+            } else if copy {
+                *e = egui::Event::Copy;
+            }
+        }
+    }
+}
+
 /// The modifiers when a paste event arrived, before later key releases in
 /// the same frame. Shift+Insert is a normal paste, not a pointer paste.
 fn paste_event_modifiers(events: &[egui::Event], fallback: Modifiers) -> Modifiers {
@@ -4204,7 +4233,12 @@ impl App {
         if self.three_point_base.is_some() {
             if response.clicked_by(PointerButton::Primary) {
                 if let Some((a, b)) = self.three_point_base.take() {
-                    self.finish_three_point(a, b, p, constrain);
+                    // Ctrl at the third click of the curve makes the bow
+                    // too, as it always did, whichever key constrains
+                    // lines being drawn (#6242).
+                    let arc = constrain
+                        || (self.tool == Tool::ThreePointCurve && (mods.ctrl || mods.command));
+                    self.finish_three_point(a, b, p, arc);
                 }
             }
             return;
@@ -4454,7 +4488,13 @@ impl App {
             .filter(|c| c.dragging_handle)
             .and_then(|c| c.nodes.last().map(|n| n.0));
         let constrain = self.constrain_held(&mods);
+        // A 2-point line dragged from its first node pulls no handle: its
+        // end is the line's second node, held to the angle and slid onto
+        // the grid as a clicked one is (#5401).
+        let line_drag = self.tool == Tool::TwoPointLine
+            && self.curve.as_ref().is_some_and(|c| c.nodes.len() == 1);
         let p = match handle_from {
+            Some(_) if line_drag => self.curve_point(p, constrain),
             Some(node) if constrain => constrain_from(node, p, self.constrain_step()),
             Some(_) => p,
             None => self.curve_point(p, constrain),
@@ -7141,8 +7181,11 @@ impl App {
             }
         }
         // With guidelines selected and no object, C, E and P put them on
-        // the middle of the page (#5594).
-        if self.selection.is_empty()
+        // the middle of the page (#5594). Only with the Pick tool, the
+        // one that selects and edits guidelines: with another tool the
+        // keys stay its shortcuts, whatever guideline was selected last.
+        if matches!(self.tool, Tool::Pick | Tool::FreeformPick)
+            && self.selection.is_empty()
             && !self.selected_guides.is_empty()
             && !nodes_chosen
             && self.curve.is_none()

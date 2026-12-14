@@ -189,6 +189,7 @@ pub mod frame_gen_docker;
 pub mod mockup_docker;
 pub mod shape3d_docker;
 pub mod vector_mosaic_docker;
+pub mod thanks;
 pub mod welcome;
 pub mod window_bars;
 pub mod windows;
@@ -399,9 +400,9 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
-    // The thank-you for the stars on GitHub takes this frame's keys and
-    // clicks while it plays.
-    stars_show::begin(app, ui.ctx());
+    // The thank-you for the stars on GitHub, replayed from Help > About,
+    // takes this frame's keys and clicks while it plays.
+    stars_show::begin(ui.ctx());
     let steps = app.step_merge_start();
     // The Color Eyedropper's sample of the window's pixels (#3040).
     app.screen_sample_frame(ui.ctx());
@@ -1463,6 +1464,9 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                     }
                 }
             } else if zoom_delta != 1.0 {
+                if pinched || fingers {
+                    app.zoom_glide.stop();
+                }
                 app.view.zoom_at(h, zoom_delta);
             } else if app.settings.wheel_zooms {
                 // Alt+wheel scrolls up and down, Shift+wheel sideways (the
@@ -2582,6 +2586,7 @@ mod tests {
         use crate::touch_bars::BarCommand;
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         app.settings.autocorrect.enabled = false;
         app.show_welcome = false;
         let a = app
@@ -2768,6 +2773,7 @@ mod tests {
     fn a_finger_holds_shift_from_the_keys_on_the_drawing_to_add_to_the_selection() {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         app.settings.autocorrect.enabled = false;
         app.show_welcome = false;
         let a = app
@@ -3771,6 +3777,7 @@ mod tests {
         use egui::{Key, Modifiers};
         let ctx = crate::theme::ui_context();
         let mut app = mixed_app();
+        app.settings.formats.import_link_pictures = true;
         app.show_welcome = false;
         frame(&ctx, &mut app);
         let dir = std::env::temp_dir().join("td-import-undo-5882");

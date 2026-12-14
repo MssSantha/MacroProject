@@ -7209,6 +7209,38 @@ fn ctrl_at_the_third_click_draws_a_bow() {
     assert!(near(on, c), "{on:?}");
 }
 
+/// With Shift as the constrain key (the default), Ctrl at the third click
+/// of a 3-point curve still draws the bow, the arc of the circle through
+/// the three points, and so does Shift (#6242).
+#[test]
+fn ctrl_at_the_third_click_draws_a_bow_with_shift_constraining() {
+    let (ctx, mut app, first) = setup();
+    assert_eq!(app.settings.curves.constrain_key, crate::prefs::ConstrainKey::Shift);
+    app.select(vec![first]);
+    app.delete_selection();
+    app.set_tool(Tool::ThreePointCurve);
+    let (a, b) = (Point::new(40.0, 230.0), Point::new(120.0, 230.0));
+    let c = Point::new(108.0, 200.0);
+    let (sa, sb) = (app.view.to_screen(a), app.view.to_screen(b));
+    let cy = ((a.x - 80.0).powi(2) + a.y * a.y - (c.x - 80.0).powi(2) - c.y * c.y) / (2.0 * (a.y - c.y));
+    let center = Point::new(80.0, cy);
+    let r = (a - center).hypot();
+    for mods in [Modifiers::CTRL, Modifiers::SHIFT] {
+        app.select(Vec::new());
+        drag(&ctx, &mut app, sa, sb, Modifiers::NONE, Vec::new());
+        assert!(app.three_point_base.is_some(), "the chord waits for a click");
+        let at = app.view.to_screen(c);
+        click_at(&ctx, &mut app, at, mods);
+        let p = last_path(&app);
+        for seg in p.segments() {
+            for i in 0..=16 {
+                let q = tracedraw_core::geometry::ParamCurve::eval(&seg, i as f64 / 16.0);
+                assert!(((q - center).hypot() - r).abs() < 0.02, "{mods:?} on the circle: {q:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn clicking_the_last_node_again_makes_it_a_cusp() {
     let (ctx, mut app, _) = setup();
@@ -7698,6 +7730,7 @@ fn text_over_a_rectangle_read_from_cdr_is_hit_first() {
 #[test]
 fn an_unfilled_rectangle_over_text_takes_the_click_and_alt_reaches_the_text() {
     let (ctx, mut app, first) = setup();
+    app.settings.treat_all_filled = true;
     app.select(vec![first]);
     app.delete_selection();
     let (rect, text) = text_and_frame(&mut app, false, true);
@@ -8150,6 +8183,7 @@ fn alt_click_on_a_clip_frame_selects_its_content() {
 #[test]
 fn a_focused_clip_frame_picks_and_edits_its_contents() {
     let (ctx, mut app, first) = setup();
+    app.settings.focus_double_click = true;
     app.select(vec![first]);
     app.delete_selection();
     app.settings.autocorrect.enabled = false;
@@ -10099,6 +10133,7 @@ fn quick_colour_capture_keys_take_the_color_eyedropper() {
 #[test]
 fn alt_click_marks_the_key_object() {
     let (ctx, mut app, a) = setup();
+    app.settings.treat_all_filled = true;
     let b = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(100.0, 10.0, 130.0, 40.0),
@@ -10259,6 +10294,7 @@ fn the_copies_of_a_symmetry_are_snapped_to_when_asked() {
 fn symmetry_editing_picks_members_and_drags_lines() {
     use tracedraw_core::live::Effect;
     let (ctx, mut app, a) = setup();
+    app.settings.treat_all_filled = true;
     let b = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(10.0, 60.0, 30.0, 80.0),
@@ -12991,6 +13027,8 @@ fn the_options_dialogs_are_tabs_of_one_window() {
     use crate::ui::dialogs::{Dialog, OptionsPage};
     use crate::ui::options::{tab_rect_id, OptionsSet};
     let (ctx, mut app, _) = setup();
+    // Every tab: the AI one shows in Advanced mode.
+    app.settings.options_advanced = true;
     app.dialog = Dialog::Options;
     app.options_page = OptionsPage::Display;
     // The window takes its place over the first frames.
@@ -13100,6 +13138,48 @@ fn chosen_rectangle_corners_round_together() {
         "{:?}",
         app.rect_corners_selected
     );
+}
+
+/// Shape tool on two rectangles: corners chosen with Ctrl+click on both
+/// round together when one of them is dragged, by the same amount, and
+/// the corners not chosen stay square (#6163).
+#[test]
+fn corners_chosen_on_two_rectangles_round_together() {
+    let (ctx, mut app, id) = setup();
+    let other = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(80.0, 10.0, 130.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.select(vec![id, other]);
+    app.set_tool(Tool::Shape);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let screen = |app: &App, x: f64, y: f64| app.view.to_screen(Point::new(x, y));
+    let at = screen(&app, 60.0, 40.0);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    let at = screen(&app, 130.0, 40.0);
+    click_at(&ctx, &mut app, at, Modifiers::CTRL);
+    assert_eq!(
+        app.rect_corners_selected.len(),
+        2,
+        "{:?}",
+        app.rect_corners_selected
+    );
+    let (from, to) = (screen(&app, 60.0, 40.0), screen(&app, 54.0, 40.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    for s in [id, other] {
+        let r = corner_radii(&app, s);
+        let rounded: Vec<&f64> = r.iter().filter(|v| **v > 1e-6).collect();
+        assert_eq!(rounded.len(), 1, "one corner of each: {r:?}");
+        assert!((rounded[0] - 6.0).abs() < 0.2, "{r:?}");
+    }
+    // One undo takes both back.
+    app.undo();
+    for s in [id, other] {
+        assert!(corner_radii(&app, s).iter().all(|v| *v < 1e-6));
+    }
 }
 
 /// Pen: a click on the end node of an open curve that is not selected
@@ -13574,9 +13654,11 @@ fn corner_widgets_round_every_corner_or_the_chosen_ones() {
 #[test]
 fn corner_widgets_follow_their_preference_on_by_default() {
     use tracedraw_core::geometry::{BezPath, PathEl};
-    assert!(crate::settings::Settings::default().nodes.corner_widgets);
+    // Off at first (they are not part of the usual node editing); on,
+    // the Shape tool shows them.
+    assert!(!crate::settings::Settings::default().nodes.corner_widgets);
     let (ctx, mut app, rect) = setup();
-    assert!(app.settings.nodes.corner_widgets);
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -13636,9 +13718,9 @@ fn corner_widgets_follow_their_preference_on_by_default() {
     let json = serde_json::to_string(&app.settings).expect("settings");
     let back: crate::settings::Settings = serde_json::from_str(&json).expect("read back");
     assert!(back.nodes.corner_widgets);
-    // Settings saved before the preference existed read it as on.
+    // Settings saved before the preference existed read it as off.
     let old: crate::settings::NodePrefs = serde_json::from_str("{}").expect("old prefs");
-    assert!(old.corner_widgets);
+    assert!(!old.corner_widgets);
 }
 
 /// Rounded corners follow node edits (#3265): dragging the node in the
@@ -13650,6 +13732,8 @@ fn rounded_corners_stay_round_when_a_node_beside_them_moves() {
     use tracedraw_core::corner_cut::{cut_corners, fillets, CornerCut};
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
+    app.settings.nodes.corners_follow_edits = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -15644,6 +15728,32 @@ fn the_wrap_style_list_starts_with_none() {
     assert!(!app.wrap_state().0, "still off");
 }
 
+/// #6114: two prints sent one after the other, each to its own printer,
+/// both go on, and each says how it ended in the status bar; the second
+/// one used to take the first one's place, whose outcome was lost.
+#[test]
+fn two_prints_on_their_way_each_say_how_they_ended() {
+    let (ctx, mut app, _) = setup();
+    app.start_print_job(|| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Err("the first printer is out of paper".into())
+    });
+    app.start_print_job(|| Ok("Printed on the second printer".into()));
+    let mut seen = Vec::new();
+    let t = std::time::Instant::now();
+    while (app.print_job.is_some() || !app.print_jobs_before.is_empty())
+        && t.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        if seen.last() != Some(&app.status) {
+            seen.push(app.status.clone());
+        }
+    }
+    assert!(seen.iter().any(|s| s == "Printed on the second printer"), "{seen:?}");
+    assert!(seen.iter().any(|s| s.ends_with("the first printer is out of paper")), "{seen:?}");
+}
+
 /// A print to a slow printer goes on off the interface's thread: frames
 /// keep coming while it works, and the status bar says how it ended
 /// (#810).
@@ -16038,6 +16148,7 @@ fn the_software_renderer_note_says_hardware_acceleration_is_off() {
 fn shift_click_on_a_guideline_keeps_the_object_selection() {
     use tracedraw_core::document::Guide;
     let (ctx, mut app, first) = setup();
+    app.settings.treat_all_filled = true;
     let second = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(100.0, 10.0, 150.0, 40.0),
@@ -16201,6 +16312,16 @@ fn align_keys_centre_the_selected_guidelines_on_the_page() {
             angle: 30.0
         }
     );
+    // With another tool the keys stay that tool's shortcuts, even with a
+    // guideline still selected: E picks the Ellipse tool and moves nothing.
+    app.set_tool(crate::tools::Tool::Rectangle);
+    app.add_guide(Guide::horizontal(10.0));
+    app.selected_guides = vec![app.page_guides().len() - 1];
+    let before = app.page_guides();
+    let revision = app.engine.revision();
+    press(&mut app, egui::Key::E);
+    assert_eq!(app.page_guides(), before);
+    assert_eq!(app.engine.revision(), revision);
 }
 
 /// Ctrl+A with a guideline selected selects every guideline of the page,
@@ -16382,6 +16503,7 @@ fn add_column_offers_number_formats_and_custom_text() {
 #[test]
 fn a_wheel_notch_zooms_in_a_glide() {
     let (ctx, mut app, _) = setup();
+    app.settings.smooth_zoom = true;
     assert!(app.settings.wheel_zooms);
     let at = Pos2::new(700.0, 500.0);
     let page_at = app.view.to_page(at);
@@ -16492,13 +16614,59 @@ fn smooth_scrolling_pans_while_notches_zoom() {
     }
 }
 
+#[test]
+fn a_short_touchpad_scroll_moves_the_view_and_preserves_zoom() {
+    let (ctx, mut app, _) = setup();
+    app.settings.smooth_scroll_pans = true;
+    let at = Pos2::new(700.0, 500.0);
+    wheel_frame(&ctx, &mut app, 10.0, vec![Event::PointerMoved(at)]);
+    wheel_frame(&ctx, &mut app, 10.02, vec![Event::PointerMoved(at)]);
+    let before = app.view;
+    let scroll = |phase, delta| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta,
+        phase,
+        modifiers: Modifiers::NONE,
+    };
+    let movement = egui::vec2(3.0, 4.0);
+    wheel_frame(
+        &ctx,
+        &mut app,
+        10.04,
+        vec![
+            scroll(egui::TouchPhase::Start, egui::Vec2::ZERO),
+            scroll(egui::TouchPhase::Move, movement),
+            scroll(egui::TouchPhase::End, egui::Vec2::ZERO),
+        ],
+    );
+    assert_eq!(app.view.zoom, before.zoom);
+    assert_eq!(app.view.origin, before.origin + movement);
+}
+
+#[test]
+fn a_touchpad_pinch_applies_its_scale_and_stops_the_wheel_glide() {
+    let (ctx, mut app, _) = setup();
+    app.settings.smooth_zoom = true;
+    let at = Pos2::new(700.0, 500.0);
+    wheel_frame(&ctx, &mut app, 10.0, vec![Event::PointerMoved(at)]);
+    wheel_frame(&ctx, &mut app, 10.02, vec![Event::PointerMoved(at)]);
+    wheel_frame(&ctx, &mut app, 10.04, vec![notch()]);
+    assert!(app.zoom_glide.active());
+    let before = app.view;
+    wheel_frame(&ctx, &mut app, 10.06, vec![Event::Zoom(1.15)]);
+    assert!(!app.zoom_glide.active());
+    assert!((app.view.zoom / before.zoom - 1.15).abs() < 1e-5);
+    let point = before.to_page(at);
+    assert!((app.view.to_screen(point) - at).length() < 1e-3);
+}
+
 /// The wheel zoom's glide follows the wheel's speed: a notch right after
 /// another (a fast turn) does more of its zoom in its first frame than a
 /// notch after a pause; both still zoom the step a notch in all (#1648).
 #[test]
 fn a_fast_wheel_turn_glides_shorter() {
     let (ctx, mut app, _) = setup();
-    assert!(app.settings.smooth_zoom);
+    app.settings.smooth_zoom = true;
     let at = Pos2::new(700.0, 500.0);
     let mut t = 10.0;
     let mut step = |app: &mut App, events: Vec<Event>| {
@@ -16539,7 +16707,7 @@ fn a_fast_wheel_turn_glides_shorter() {
 #[test]
 fn the_wheel_glide_lands_sharp_without_a_render_after_it() {
     let (ctx, mut app, _) = setup();
-    assert!(app.settings.smooth_zoom);
+    app.settings.smooth_zoom = true;
     let at = Pos2::new(700.0, 500.0);
     let mut t = 10.0;
     let mut step = |app: &mut App, events: Vec<Event>| {
@@ -16652,6 +16820,7 @@ fn smooth_zoom_off_zooms_the_fixed_step_at_once() {
 fn light_zoom_draws_once_per_wheel_turn() {
     let renders_of_a_turn = |light: bool| {
         let (ctx, mut app, _) = setup();
+        app.settings.smooth_zoom = true;
         app.settings.light_zoom = light;
         let at = Pos2::new(700.0, 500.0);
         let mut t = 10.0;
@@ -25639,6 +25808,7 @@ fn corner_rings_round_one_corner_or_the_ctrl_chosen_ones() {
     use tracedraw_core::corner_cut::fillets;
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -25713,6 +25883,7 @@ fn the_property_bar_sets_the_corner_rounding_of_curves() {
     use tracedraw_core::corner_cut::fillets;
     use tracedraw_core::geometry::BezPath;
     let (ctx, mut app, rect) = setup();
+    app.settings.nodes.corner_widgets = true;
     app.select(vec![rect]);
     app.delete_selection();
     let mut square = BezPath::new();
@@ -26186,6 +26357,7 @@ fn a_blend_groups_however_it_is_selected() {
     let ctx = crate::theme::ui_context();
     for way in ["made", "step", "start", "end", "box", "all", "menu"] {
         let mut app = App::headless();
+        app.settings.treat_all_filled = true;
         app.show_welcome = false;
         let a = app
             .new_shape(ShapeKind::Ellipse {
@@ -34421,6 +34593,8 @@ fn combine_live_inside_a_group_leaves_picking_working() {
 fn undo_puts_back_an_object_moved_inside_a_merge() {
     for how in ["ctrl", "focus"] {
         let (ctx, mut app, a) = setup();
+        app.settings.treat_all_filled = true;
+        app.settings.focus_double_click = true;
         let b = app
             .new_shape(ShapeKind::Rect {
                 rect: Rect::new(70.0, 10.0, 100.0, 40.0),
@@ -34820,7 +34994,7 @@ fn text_on_letters_picks_through_the_hole_of_an_o() {
 fn a_hole_in_a_filled_curve_picks_the_object_below() {
     use tracedraw_core::geometry::BezPath;
     let mut app = App::headless();
-    assert!(app.settings.treat_all_filled);
+    app.settings.treat_all_filled = true;
     let mut path = BezPath::new();
     for (a, b) in [(0.0, 100.0), (30.0, 70.0)] {
         path.move_to(Point::new(a, a));
@@ -35504,6 +35678,144 @@ fn the_navigator_shows_every_page_of_the_multipage_view() {
     frame(&ctx, &mut app, Vec::new(), none);
     let after = app.view.to_page(app.canvas_rect.center());
     assert!((after.x - c.x).abs() < 10.0, "it stays there: {after:?}");
+}
+
+/// #6040: with the Shape tool's Stretch and Scale on, the handle of the
+/// chosen nodes' box snaps to another object while it is dragged, so the
+/// nodes can be stretched exactly onto its edge.
+#[test]
+fn stretching_nodes_snaps_the_handle_to_another_object() {
+    let (ctx, mut app, id) = setup();
+    app.snap.objects = true;
+    app.snap.off = false;
+    // Another object: its left side at x 80.
+    app.new_shape(ShapeKind::Rect {
+        rect: Rect::new(80.0, 10.0, 120.0, 40.0),
+        radius: 0.0,
+        corners: None,
+    })
+    .expect("rect");
+    app.select(vec![id]);
+    app.convert_to_curves();
+    let id = app.selection[0];
+    app.set_tool(Tool::Shape);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    // Two opposite corners chosen, Stretch and Scale on.
+    let s = app.doc().find_shape(id).expect("the curve").clone();
+    let ShapeKind::Path { path, .. } = &s.kind else {
+        panic!("a curve");
+    };
+    let chosen: Vec<_> = tracedraw_core::nodes::nodes(&(s.transform * path.clone()))
+        .into_iter()
+        .filter(|n| {
+            (n.pos - Point::new(60.0, 40.0)).hypot() < 1e-6 || (n.pos - Point::new(10.0, 10.0)).hypot() < 1e-6
+        })
+        .map(|n| (id, n.index))
+        .collect();
+    assert_eq!(chosen.len(), 2);
+    app.node_selection = chosen;
+    app.node_transform = crate::node_edit::NodeTransformMode::StretchScale;
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let (_, h) = app
+        .node_transform_handles()
+        .into_iter()
+        .find(|(h, _)| *h == crate::app::Handle::E)
+        .expect("the right handle");
+    // Grabbed a pixel off the handle's centre, let go two pixels short of
+    // the other object's side.
+    let from = app.view.to_screen(h) + egui::vec2(1.0, 1.0);
+    let to = app.view.to_screen(Point::new(80.0, h.y)) + egui::vec2(-1.0, 1.0);
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    let mut xs: Vec<f64> = app
+        .selected_node_points()
+        .into_iter()
+        .map(|(_, _, p)| p.x)
+        .collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    assert!((xs[0] - 10.0).abs() < 1e-6, "{xs:?}");
+    assert!((xs[1] - 80.0).abs() < 1e-6, "the node stops on the other object: {xs:?}");
+}
+
+/// #5401: with "Snap to the grid along constrained lines" on, a 2-point
+/// line dragged with the constrain key held ends on the grid too, as the
+/// clicked lines did: the drag kept only the angle and the end landed
+/// between grid lines.
+#[test]
+fn a_constrained_two_point_line_drag_ends_on_the_grid() {
+    let (ctx, mut app, _) = setup();
+    app.snap.grid = true;
+    app.settings.grid_along_constrained = true;
+    app.set_tool(Tool::TwoPointLine);
+    let geom = app.grid_geom();
+    let pitch = geom.axes[0].pitch();
+    let from = geom.origin + Vec2::new(pitch * 6.0, -pitch * 20.0);
+    let to = from + Vec2::new(pitch * 3.5, pitch * 3.48);
+    let mods = Modifiers::SHIFT;
+    let a = app.view.to_screen(from);
+    let b = app.view.to_screen(to);
+    drag(&ctx, &mut app, a, b, mods, Vec::new());
+    assert!(app.curve.is_none(), "the line is finished at the release");
+    let id = app.selection[0];
+    let (_, s) = app.doc().shape(id).expect("line");
+    let ends: Vec<Point> = s
+        .page_path()
+        .elements()
+        .iter()
+        .filter_map(|e| e.end_point())
+        .collect();
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    let e = ends[1];
+    let geom = app.grid_geom();
+    assert!(
+        geom.on_line(e.x, true) && geom.on_line(e.y, false),
+        "the end on the grid: {ends:?}"
+    );
+    assert!(
+        ((e.x - ends[0].x) - (e.y - ends[0].y)).abs() < 1e-6,
+        "still 45 degrees: {ends:?}"
+    );
+}
+
+/// #5401: the clicked lines (Freehand, Bezier, Polyline, 2-point line)
+/// end on the grid along their constrained angle too.
+#[test]
+fn constrained_clicked_lines_end_on_the_grid() {
+    for tool in [Tool::Freehand, Tool::Bezier, Tool::Polyline, Tool::TwoPointLine] {
+        let (ctx, mut app, _) = setup();
+        app.snap.grid = true;
+        app.settings.grid_along_constrained = true;
+        app.set_tool(tool);
+        let geom = app.grid_geom();
+        let pitch = geom.axes[0].pitch();
+        let from = geom.origin + Vec2::new(pitch * 6.0, -pitch * 20.0);
+        let to = from + Vec2::new(pitch * 3.5, pitch * 3.48);
+        let a = app.view.to_screen(from);
+        let b = app.view.to_screen(to);
+        click_at(&ctx, &mut app, a, Modifiers::NONE);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        frame(&ctx, &mut app, vec![Event::PointerMoved(b)], Modifiers::SHIFT);
+        click_at(&ctx, &mut app, b, Modifiers::SHIFT);
+        let c = app.curve.as_ref().map(|c| c.nodes.iter().map(|n| n.0).collect::<Vec<_>>());
+        let ends: Vec<Point> = match c {
+            Some(n) => n,
+            None => {
+                let id = *app.selection.last().expect("line");
+                let (_, s) = app.doc().shape(id).expect("line");
+                s.page_path().elements().iter().filter_map(|e| e.end_point()).collect()
+            }
+        };
+        assert_eq!(ends.len(), 2, "{tool:?} {ends:?}");
+        let e = ends[1];
+        let geom = app.grid_geom();
+        assert!(
+            geom.on_line(e.x, true) && geom.on_line(e.y, false),
+            "{tool:?}: the end on the grid: {ends:?}"
+        );
+    }
 }
 
 /// While a text is being edited Alt+arrows move the typing cursor; with

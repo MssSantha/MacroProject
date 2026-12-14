@@ -85,8 +85,8 @@ impl Default for ColorDockerState {
             new_ink: String::new(),
             ink_rename: None,
             lock: false,
-            // On unless turned off (#5182).
-            live: true,
+            // Off at first: Fill or Outline gives the colour (#5182).
+            live: false,
             hex: false,
             wheel: false,
             harmonies: false,
@@ -2397,8 +2397,8 @@ pub(crate) mod tests {
         app.color_docker.live = false;
         take_pick(&mut app, green, None);
         assert_eq!(fill_of(&app), Some(Fill::Solid(red)));
-        // On, as it starts (#5182): the colour goes to the fill.
-        assert!(ColorDockerState::default().live);
+        // Off as it starts; turned on (#5182), the colour goes to the fill.
+        assert!(!ColorDockerState::default().live);
         app.color_docker.live = true;
         let undo_len = |app: &App| app.engine.history_labels().0.len();
         let undo_before = undo_len(&app);
