@@ -252,9 +252,10 @@ Text and Glyphs dockers and Options (default font):
   built: T TrueType, O OpenType (PostScript outlines), V variable, D came
   with the drawing, a downward arrow downloaded the first time it is used
   (the tooltip says which). The family in use is marked and brought into
-  view. A family with more than one face has an arrow that shows its
-  styles under it (Regular, Italic, Bold, Light ..., each drawn in itself);
-  picking a style sets Italic as its slant says, and Bold for a bold face
+  view. A family with more than one face has an arrow to the left of its
+  font icon that shows its styles under it (Regular, Italic, Bold, Light
+  ..., each drawn in itself). The scrollbar stays on the right (#6329).
+  Picking a style sets Italic as its slant says, and Bold for a bold face
   (700, or a weight from 600 the style does not name). A face of another
   weight (Thin, Light, Medium, SemiBold, Black ...) is named by the family
   with its weight, not bold: SemiBold of "Titillium Web" sets "Titillium

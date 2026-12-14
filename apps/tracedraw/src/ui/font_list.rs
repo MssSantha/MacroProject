@@ -1516,8 +1516,8 @@ struct RowResponse {
     toggled: bool,
 }
 
-/// One row: the icon of how the family is built, the name in its own font
-/// (else in the interface font), and the arrow to its styles.
+/// One row: the arrow to its styles, the icon of how the family is built,
+/// and the name in its own font (else in the interface font).
 #[allow(clippy::too_many_arguments)]
 fn draw_row(
     app: &mut App,
@@ -1558,10 +1558,12 @@ fn draw_row(
             name,
             bold,
             italic,
-        } => (family.as_str(), name.as_str(), (*bold, *italic), 22.0),
+        } => (family.as_str(), name.as_str(), (*bold, *italic), 32.0),
     };
     let info = app.font_previews.info(family);
-    let mut left = rect.left() + 4.0 + indent;
+    // Keep a leading column so the scrollbar never covers the styles arrow.
+    let arrow = Rect::from_min_size(rect.left_top(), Vec2::new(20.0, rect.height()));
+    let mut left = arrow.right() + 4.0 + indent;
     if matches!(row, Row::Family(_)) {
         let icon = Rect::from_min_size(egui::pos2(left, rect.center().y - 8.0), Vec2::splat(16.0));
         let tip = kind_icon(&painter, icon, info.as_ref());
@@ -1571,13 +1573,8 @@ fn draw_row(
         left = icon.right() + 8.0;
     }
     // The styles, for a family with more than one.
-    let mut right = rect.right() - 4.0;
     let faces = info.as_ref().map_or(0, |i| i.faces.len());
     if matches!(row, Row::Family(_)) && faces > 1 {
-        let arrow = Rect::from_min_max(
-            egui::pos2(rect.right() - 20.0, rect.top()),
-            rect.right_bottom(),
-        );
         let open = st.expanded.as_deref() == Some(family);
         let c = arrow.center();
         let points = if open {
@@ -1606,11 +1603,11 @@ fn draw_row(
         if resp.clicked() && hot {
             out.toggled = true;
         }
-        right = arrow.left() - 2.0;
     }
     if resp.clicked() && !out.toggled {
         out.clicked = true;
     }
+    let mut right = rect.right() - 4.0;
     // "Embedded" at the end of a family that came with the drawing.
     if matches!(row, Row::Family(_)) && info.as_ref().is_some_and(|i| i.embedded) {
         let tag = embedded_tag(
@@ -1884,6 +1881,69 @@ mod tests {
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_styles_arrow_uses_the_leading_edge_of_the_family_row() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let family = "Test Font List Family".to_string();
+        app.font_previews.infos.insert(
+            family.clone(),
+            Some(FamilyInfo {
+                faces: [(400, "Regular"), (700, "Bold")]
+                    .into_iter()
+                    .map(|(weight, name)| tracedraw_text::FaceStyle {
+                        name: name.into(),
+                        weight,
+                        italic: false,
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
+        );
+        let st = ListState::default();
+        let row = Row::Family(family);
+        let mut frame = |events| {
+            let mut result = (Rect::NOTHING, RowResponse::default());
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(400.0, 200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let r = ui.scope(|ui| {
+                        draw_row(&mut app, ui, &st, &row, 30.0, 18.0, 1.0, false, false)
+                    });
+                    result = (r.response.rect, r.inner);
+                },
+            );
+            out.textures_delta.clear();
+            result
+        };
+        let (rect, _) = frame(Vec::new());
+        let mut click = |x| {
+            let pos = egui::pos2(x, rect.center().y);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+            frame(vec![button(false)]).1
+        };
+
+        let left = click(rect.left() + 10.0);
+        assert!(left.toggled && !left.clicked);
+        for x in [rect.center().x, rect.right() - 10.0] {
+            let family = click(x);
+            assert!(family.clicked && !family.toggled);
+        }
     }
 
     #[test]
