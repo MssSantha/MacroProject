@@ -35817,3 +35817,54 @@ fn constrained_clicked_lines_end_on_the_grid() {
         );
     }
 }
+
+/// Shape tool: Delete pressed as a node marquee ends, in the frame of
+/// the release or while the box is still being dragged, deletes the
+/// nodes the box takes, never the whole object (#6386: a quick Delete
+/// after a marquee removed the object on a busy window).
+#[test]
+fn delete_right_after_a_node_marquee_deletes_its_nodes() {
+    for during_drag in [false, true] {
+        let (ctx, mut app, id) = setup();
+        app.convert_to_curves();
+        app.set_tool(Tool::Shape);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let from = app.view.to_screen(Point::new(2.0, 2.0));
+        let to = app.view.to_screen(Point::new(30.0, 48.0));
+        frame(&ctx, &mut app, vec![Event::PointerMoved(from)], Modifiers::NONE);
+        frame(
+            &ctx,
+            &mut app,
+            vec![button(from, true, PointerButton::Primary, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        let mid = from + (to - from) * 0.5;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(mid)], Modifiers::NONE);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(to)], Modifiers::NONE);
+        let mut last = vec![Event::PointerMoved(to)];
+        if during_drag {
+            last.push(key(egui::Key::Delete, Modifiers::NONE));
+            frame(&ctx, &mut app, last, Modifiers::NONE);
+            frame(
+                &ctx,
+                &mut app,
+                vec![button(to, false, PointerButton::Primary, Modifiers::NONE)],
+                Modifiers::NONE,
+            );
+        } else {
+            last.push(button(to, false, PointerButton::Primary, Modifiers::NONE));
+            last.push(key(egui::Key::Delete, Modifiers::NONE));
+            frame(&ctx, &mut app, last, Modifiers::NONE);
+        }
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let p = match app.doc().find_shape(id).map(|s| s.kind.clone()) {
+            Some(ShapeKind::Path { path, .. }) => path,
+            other => panic!("during drag {during_drag}: the object went: {other:?}"),
+        };
+        assert_eq!(
+            tracedraw_core::nodes::nodes(&p).len(),
+            2,
+            "during drag {during_drag}: {p:?}"
+        );
+    }
+}

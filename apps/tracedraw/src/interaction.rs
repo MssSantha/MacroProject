@@ -6879,6 +6879,18 @@ impl App {
             self.zoom_step(false);
         }
         if pressed(Key::Delete, Modifiers::NONE) || pressed(Key::Backspace, Modifiers::NONE) {
+            // A node marquee still open (Delete pressed before or with the
+            // release) first takes its nodes, so the key deletes those
+            // rather than the whole object (#6386).
+            if self.tool == Tool::Shape {
+                match std::mem::replace(&mut self.drag, Drag::None) {
+                    Drag::NodeMarquee { start, current } => {
+                        self.finish_node_marquee(start, current)
+                    }
+                    Drag::NodeLasso { points } => self.finish_node_lasso(&points),
+                    other => self.drag = other,
+                }
+            }
             if self.curve.is_some() {
                 // While a curve is drawn the keys take its last node back,
                 // never the selection (#1527).
