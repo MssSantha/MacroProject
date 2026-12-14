@@ -621,7 +621,6 @@ fn perspective_shadow(
 /// A drop shadow record read (see `Ctx::drop_shadow_record`).
 enum CdrShadow {
     Outer(tracedraw_core::document::Shadow),
-    Inner(Box<tracedraw_core::live::Effect>),
     /// A record of kind 4 (versions 23 on): an inner shadow when its
     /// group stands before its object, a perspective shadow when it
     /// follows it (#5506), or a flat drop shadow there when the record's
@@ -5286,7 +5285,9 @@ impl<'a> Ctx<'a> {
                     opacity,
                     blur,
                     merge,
-                    spread: 0.0,
+                    // Depth at 32 (#4301), interpreted as a percentage only
+                    // for the inner candidate. The outer candidate ignores it.
+                    spread: f64::from(self.reader_at(rec, 32).u32()?.min(100)) / 100.0,
                 }),
                 tracedraw_core::document::Shadow {
                     offset: cast,
@@ -5299,25 +5300,14 @@ impl<'a> Ctx<'a> {
                 },
             ));
         }
-        Some(if inner {
-            CdrShadow::Inner(Box::new(tracedraw_core::live::Effect::InnerShadow {
-                offset,
-                color,
-                opacity,
-                blur,
-                merge,
-                spread: 0.0,
-            }))
-        } else {
-            CdrShadow::Outer(tracedraw_core::document::Shadow {
-                offset,
-                opacity,
-                blur,
-                color,
-                merge,
-                ..Default::default()
-            })
-        })
+        Some(CdrShadow::Outer(tracedraw_core::document::Shadow {
+            offset,
+            opacity,
+            blur,
+            color,
+            merge,
+            ..Default::default()
+        }))
     }
 
     /// The number (`spnd`) of the object a linked group is linked to in
@@ -6865,7 +6855,7 @@ impl<'a> Ctx<'a> {
                     sh.offset = carry(sh.offset);
                     s.shadow = Some(sh);
                 }
-                CdrShadow::Inner(mut effect) | CdrShadow::InnerOrPerspective(mut effect, _) => {
+                CdrShadow::InnerOrPerspective(mut effect, _) => {
                     if let tracedraw_core::live::Effect::InnerShadow { offset, .. } = effect.as_mut() {
                         *offset = carry(*offset);
                     }
@@ -15099,10 +15089,10 @@ pub(crate) mod tests {
                 .concat(),
             )
         };
-        let record = |kind: u32| {
+        let record = |kind: u32, depth: u32| {
             let mut r = u32s(&[0x898, 111]);
             r.extend_from_slice(&i32s(&[32_500, -32_500]));
-            r.extend_from_slice(&u32s(&[125, 15, kind, 0, 40]));
+            r.extend_from_slice(&u32s(&[125, 15, kind, 0, depth]));
             r.resize(61, 0);
             // CMYK black: model 2, palette 5, C M Y K 0 0 0 100.
             r.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
@@ -15111,8 +15101,8 @@ pub(crate) mod tests {
             r.resize(119, 0);
             r
         };
-        let group = |kind: u32| {
-            let args = vec![(3000, record(kind)), (100, u32s(&[0x23c5e88]))];
+        let group = |record: Vec<u8>| {
+            let args = vec![(3000, record), (100, u32s(&[0x23c5e88]))];
             list(
                 b"lnkg",
                 &[
@@ -15125,8 +15115,8 @@ pub(crate) mod tests {
         // The link table: one entry, group 9 linked to object 7.
         let mut lnkt = u32s(&[52, 1, 12, 20, 52, 0x100, 9, 7]);
         lnkt.resize(52, 0);
-        let read = |kind: u32| {
-            let objects = [ellipse(-600_000, 3), group(kind), ellipse(0, 7)].concat();
+        let read = |record: Vec<u8>| {
+            let objects = [ellipse(-600_000, 3), group(record), ellipse(0, 7)].concat();
             let body = [
                 chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
                 chunk(b"lnkt", &lnkt),
@@ -15135,14 +15125,14 @@ pub(crate) mod tests {
             .concat();
             parse(&riff(b"CDRU", &body), v)
         };
-        let (doc, rep) = read(4);
+        let (doc, rep) = read(record(4, 40));
         assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
         // The layer lists its objects from the top: object 7 first.
         let shapes = &doc.pages[0].layers[0].shapes;
         assert_eq!(shapes.len(), 2);
         assert!(shapes[1].effects.is_empty() && shapes[1].shadow.is_none());
         assert!(shapes[0].shadow.is_none());
-        let [Effect::InnerShadow { offset, color, opacity, blur, merge, .. }] =
+        let [Effect::InnerShadow { offset, color, opacity, blur, spread, merge, .. }] =
             shapes[0].effects.as_slice()
         else {
             panic!("{:?}", shapes[0].effects);
@@ -15152,8 +15142,23 @@ pub(crate) mod tests {
         assert!((blur - 1.5).abs() < 1e-9);
         assert_eq!(*color, tracedraw_core::color::Color::cmyk_pct(0.0, 0.0, 0.0, 100.0));
         assert_eq!(*merge, MergeMode::Multiply);
+        assert_eq!(*spread, 0.4);
+        for (depth, expected) in [(0, 0.0), (36, 0.36), (100, 1.0), (u32::MAX, 1.0)] {
+            let (doc, _) = read(record(4, depth));
+            let [Effect::InnerShadow { spread, .. }] =
+                doc.pages[0].layers[0].shapes[0].effects.as_slice()
+            else {
+                panic!("missing inner shadow for depth {depth}");
+            };
+            assert_eq!(*spread, expected);
+        }
+        let mut short = record(4, 36);
+        short.truncate(33);
+        let (doc, report) = read(short);
+        assert!(doc.pages[0].layers[0].shapes.iter().all(|s| s.effects.is_empty()));
+        assert!(!report.warnings.is_empty());
         // Another kind: no shadow, and a warning says so.
-        let (doc, rep) = read(2);
+        let (doc, rep) = read(record(2, 40));
         let shapes = &doc.pages[0].layers[0].shapes;
         assert_eq!(shapes.len(), 2);
         assert!(shapes.iter().all(|s| s.effects.is_empty() && s.shadow.is_none()));
