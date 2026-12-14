@@ -1454,11 +1454,19 @@ mod tests {
     /// steps, and the Blend panel finds it (#986).
     #[test]
     fn a_text_blend_survives_saving_and_opening_as_cdr() {
+        // Install the outliner before taking any bounds and use a known face
+        // so other tests cannot change how this text is measured.
+        tracedraw_text::install();
+        let font = include_bytes!("../assets/fonts/Selawik-Regular.ttf");
+        let _ = tracedraw_text::fonts().add_fonts(vec![font.to_vec()]);
+
         let mut app = App::headless();
         let text = |app: &mut App, x: f64, c: Color| {
             let id = app
                 .new_shape(ShapeKind::Text {
-                    spans: vec![tracedraw_core::document::TextSpan::new("A", "Sans", 200.0)],
+                    spans: vec![tracedraw_core::document::TextSpan::new(
+                        "A", "Selawik", 200.0,
+                    )],
                     origin: tracedraw_core::geometry::Point::new(x, 100.0),
                     frame: None,
                     align: tracedraw_core::document::TextAlign::Left,
@@ -1486,9 +1494,8 @@ mod tests {
         assert_eq!(shapes.len(), 2, "{shapes:?}");
         let (a, b) = (shapes[0].id, shapes[1].id);
         // The steps run from the start text to the end text, each a bit
-        // further right than the one before. (Their exact places are
-        // checked in the cdr crate: here other tests of the run carry
-        // fonts in, which changes what "Sans" draws with meanwhile.)
+        // further right than the one before. The CDR crate checks their
+        // exact placement across format versions.
         let again: Vec<Rect> = steps_of(&back, a).iter().map(|s| s.bounds()).collect();
         assert_eq!(again.len(), 20);
         let first = back.doc().find_shape(a).expect("start").bounds();
@@ -1508,6 +1515,11 @@ mod tests {
         });
         back.refresh_blends();
         let moved: Vec<Rect> = steps_of(&back, a).iter().map(|s| s.bounds()).collect();
-        assert!(moved[10].center().y > again[10].center().y + 15.0);
+        assert_eq!(moved.len(), again.len());
+        let (before, after) = (again[10].center(), moved[10].center());
+        assert!(
+            after.y > before.y + 15.0,
+            "before {before:?}, after {after:?}"
+        );
     }
 }
