@@ -3757,9 +3757,9 @@ pub fn plate_page(
 ) -> tracedraw_core::document::Page {
     use tracedraw_core::{Color, Fill};
     let mut p = page.clone();
-    let coverage = move |c: Color| -> Color {
+    let ink_of = move |c: Color| -> f32 {
         if matches!(c, Color::Registration) {
-            return Color::Gray { v: 0.0 };
+            return 1.0;
         }
         let v = match (plate, c) {
             (Plate::Spot(id), Color::Spot { ink, tint, .. }) if ink == id => tint,
@@ -3769,12 +3769,12 @@ pub fn plate_page(
                 _ => 0.0,
             },
         };
-        Color::Gray {
-            v: 1.0 - v.clamp(0.0, 1.0),
-        }
+        v.clamp(0.0, 1.0)
     };
+    let coverage = move |c: Color| -> Color { Color::Gray { v: 1.0 - ink_of(c) } };
     for layer in p.layers.iter_mut() {
         for s in layer.shapes.iter_mut() {
+            drop_overprints_without_ink(s, &|c| ink_of(c) > 0.0);
             // Fills the separations cannot split show as their average
             // colour.
             if matches!(
@@ -3792,6 +3792,77 @@ pub fn plate_page(
         }
     }
     p
+}
+
+/// A fill or outline marked to overprint that puts no ink on the plate
+/// (`has_ink` false for each of its colours) leaves the plate as it is
+/// beneath it (#6325): it is taken off the plate's copy, where before it
+/// printed as paper and knocked out the inks under it.
+fn drop_overprints_without_ink(
+    s: &mut tracedraw_core::Shape,
+    has_ink: &dyn Fn(tracedraw_core::Color) -> bool,
+) {
+    use tracedraw_core::Fill;
+    let inked = |f: &Fill| -> bool {
+        match f {
+            Fill::None => false,
+            Fill::Solid(c) => has_ink(*c),
+            Fill::Fountain(g) => g.stops.iter().any(|st| has_ink(st.color)),
+            // Fills whose colours are not all in view keep printing.
+            _ => true,
+        }
+    };
+    if s.overprint_fill && !inked(&s.fill) {
+        // Characters that say not to overprint keep the object's fill.
+        let kept = s.fill.clone();
+        if let ShapeKind::Text { spans, .. } = &mut s.kind {
+            for sp in spans.iter_mut() {
+                if sp.fill.is_none() && sp.overprint_fill == Some(false) {
+                    sp.fill = Some(kept.clone());
+                }
+            }
+        }
+        s.fill = Fill::None;
+    }
+    if s.overprint_outline && s.stroke.as_ref().is_some_and(|st| !has_ink(st.color)) {
+        let kept = s.stroke.take();
+        if let ShapeKind::Text { spans, .. } = &mut s.kind {
+            for sp in spans.iter_mut() {
+                if sp.outline.is_none() && sp.overprint_outline == Some(false) {
+                    sp.outline = kept.clone();
+                }
+            }
+        }
+    }
+    let (op_fill, op_outline) = (s.overprint_fill, s.overprint_outline);
+    match &mut s.kind {
+        ShapeKind::Group { children } => children
+            .iter_mut()
+            .for_each(|c| drop_overprints_without_ink(c, has_ink)),
+        ShapeKind::ClipFrame { frame, contents } => {
+            drop_overprints_without_ink(frame, has_ink);
+            contents
+                .iter_mut()
+                .for_each(|c| drop_overprints_without_ink(c, has_ink));
+        }
+        ShapeKind::Text { spans, .. } => {
+            for sp in spans.iter_mut() {
+                if sp.overprint_fill.unwrap_or(op_fill)
+                    && sp.fill.as_ref().is_some_and(|f| !inked(f))
+                {
+                    sp.fill = Some(Fill::None);
+                }
+                if sp.overprint_outline.unwrap_or(op_outline)
+                    && sp.outline.as_ref().is_some_and(|st| !has_ink(st.color))
+                {
+                    if let Some(st) = &mut sp.outline {
+                        st.width = 0.0;
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A page as printed with only some inks (#571): process colours keep
@@ -3845,6 +3916,11 @@ pub fn inks_page(
                     s.fill = Fill::Solid(c);
                 }
             }
+            drop_overprints_without_ink(s, &|c| match keep(c) {
+                Color::Spot { tint, .. } => tint > 0.0,
+                Color::Cmyk { c, m, y, k } => c + m + y + k > 0.0,
+                _ => false,
+            });
             map_colors(s, &keep);
             crate::picture_plates::swap_pictures(s, &|pic| {
                 crate::picture_plates::inks_picture(pic, process, &spot_colors)
@@ -8933,6 +9009,41 @@ mod tests {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// An object marked to overprint leaves the plates its colour has no
+    /// ink on as they are beneath it (#6325): a yellow square overprinting
+    /// a cyan one is not a hole of paper on the cyan plate, while an
+    /// object that doesn't overprint still knocks out.
+    #[test]
+    fn overprinting_objects_leave_the_plates_without_their_ink_alone() {
+        use tracedraw_core::{Color, Fill};
+        let cmyk = |c, m, y, k| Color::Cmyk { c, m, y, k };
+        let mut doc =
+            tracedraw_core::Document::new("Print", tracedraw_core::Size::new(100.0, 100.0));
+        let under = square(&mut doc, cmyk(1.0, 0.0, 0.0, 0.0));
+        let mut over = square(&mut doc, cmyk(0.0, 0.0, 1.0, 0.0));
+        over.overprint_fill = true;
+        over.overprint_outline = true;
+        over.stroke = Some(tracedraw_core::Stroke::new(cmyk(0.0, 0.0, 1.0, 0.0), 1.0));
+        let mut knock = square(&mut doc, cmyk(0.0, 0.0, 1.0, 0.0));
+        knock.stroke = None;
+        doc.pages[0].layers[0].shapes.extend([under, over, knock]);
+        let page = &doc.pages[0];
+        let cyan = super::plate_page(page, super::Plate::Process(0));
+        let shapes = &cyan.layers[0].shapes;
+        assert_eq!(shapes[0].fill, Fill::Solid(Color::Gray { v: 0.0 }));
+        assert_eq!(shapes[1].fill, Fill::None, "the overprint leaves the cyan beneath");
+        assert!(shapes[1].stroke.is_none());
+        assert_eq!(shapes[2].fill, Fill::Solid(Color::Gray { v: 1.0 }), "knocks out");
+        let yellow = super::plate_page(page, super::Plate::Process(2));
+        assert_eq!(yellow.layers[0].shapes[1].fill, Fill::Solid(Color::Gray { v: 0.0 }));
+        assert!(yellow.layers[0].shapes[1].stroke.is_some());
+        // The same with only the cyan ink shown in colour.
+        let only = super::inks_page(page, [true, false, false, false], &[], &doc.inks);
+        assert_eq!(only.layers[0].shapes[1].fill, Fill::None);
+        assert!(only.layers[0].shapes[1].stroke.is_none());
+        assert_ne!(only.layers[0].shapes[2].fill, Fill::None);
     }
 
     /// A drawing for the print options: one 100 mm page, the app on it.
