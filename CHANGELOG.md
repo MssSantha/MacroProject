@@ -51,6 +51,7 @@ full, row-by-row status.
 - Special thanks: the ten people who help TraceDraw the most with their reports, tests, code and videos are named in Help > About, and once in a card on the Welcome Screen that a click on its cross closes.
 - Fix: the alignment buttons of the text bar (left, centre, right, justify) line up the text of the table cells being edited; they changed nothing in the cells, and the alignment came only with the next change of font or style (#6172).
 - Fix: an object with effects made into a clip frame (Place Inside Frame) lists its effects in Properties > Effects, where they can be hidden and edited; the frame kept them on the page but the panel showed none until the frame was taken apart (#6182).
+- Fix: Facing pages: an object drawn or moved onto the facing page stays on that page when pages are deleted, inserted or moved, or facing pages are turned off; it went with the page it was drawn from, so it ended up beside the pages, or was deleted with that page (#6307).
 
 ## 0.60.2 (2026-12-13)
 

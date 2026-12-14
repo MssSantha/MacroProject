@@ -907,9 +907,33 @@ impl Command {
         }
     }
 
+    /// With facing pages, the command (one that will go through) pairs
+    /// the pages into spreads anew: a page added between others, removed,
+    /// moved or duplicated, or facing pages turned off or started on the
+    /// other side. Objects lying on the facing page become its own first
+    /// (see [`Document::settle_spread_strays`], #6307).
+    fn pairs_pages_anew(&self, doc: &Document) -> bool {
+        if doc.facing().is_none() {
+            return false;
+        }
+        let has = |page: &PageId| doc.pages.iter().any(|p| p.id == *page);
+        match self {
+            Command::DeletePage { page } => doc.pages.len() > 1 && has(page),
+            Command::InsertPage { at, .. } => *at < doc.pages.len(),
+            Command::MovePage { page, .. } | Command::DuplicatePage { page, .. } => has(page),
+            Command::SetMetadata { metadata } => {
+                metadata.facing_pages.then_some(metadata.facing_start) != doc.facing()
+            }
+            _ => false,
+        }
+    }
+
     /// Apply the command to a document. Fails without touching the document
     /// when it refers to objects that do not exist.
     pub fn apply(&self, doc: &mut Document) -> Result<()> {
+        if self.pairs_pages_anew(doc) {
+            doc.settle_spread_strays();
+        }
         match self {
             Command::SelectSame {
                 page,
