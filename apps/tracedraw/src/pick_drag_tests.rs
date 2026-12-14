@@ -4939,6 +4939,51 @@ fn choosing_pages_leaves_the_middle_button_and_ends_with_esc_or_a_tool() {
     assert!(!app.page_batch.picking, "a tool chosen ends choosing pages");
 }
 
+/// A middle-button pan follows the pointer the whole way: from the press,
+/// not from where egui's drag began a few pixels on, and up to the
+/// release when the last move comes in the frame of the release, also
+/// with a hover move after it in that frame (#6394).
+#[test]
+fn a_middle_pan_goes_from_the_press_to_the_release() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let none = Modifiers::NONE;
+    let at = |app: &App| app.view.to_screen(Point::new(0.0, 0.0));
+    let start = app.view.to_screen(Point::new(150.0, 200.0));
+    let before = at(&app);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(start)], none);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(start, true, PointerButton::Middle, none)],
+        none,
+    );
+    let step = |x: f32, y: f32| start + egui::vec2(x, y);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(step(2.0, 1.0))], none);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(step(40.0, 20.0))], none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(40.0, 20.0)).length() < 0.01,
+        "the pan counts from the press: {moved:?}"
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(step(80.0, 40.0)),
+            button(step(80.0, 40.0), false, PointerButton::Middle, none),
+            Event::PointerMoved(start),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, vec![Event::PointerMoved(step(-30.0, 9.0))], none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(80.0, 40.0)).length() < 0.01,
+        "the last move with the release counts, once: {moved:?}"
+    );
+}
+
 /// #1929: the Polygon tool dragged with Ctrl draws a regular polygon,
 /// every side the same length, not a polygon stretched to fill the
 /// square Ctrl holds the drag to (as wide as high); without Ctrl the

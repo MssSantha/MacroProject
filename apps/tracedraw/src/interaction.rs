@@ -2471,8 +2471,7 @@ impl App {
         // A picture edited in place takes the pointer; the middle button
         // still pans there, as everywhere (#3855).
         if self.pixel_edit.is_some() {
-            if response.dragged_by(PointerButton::Middle) {
-                self.pan_drag(response.drag_delta(), &response.ctx);
+            if self.middle_pan(response) {
                 return;
             }
             self.pixel_edit_input(response, pointer, mods);
@@ -2526,8 +2525,7 @@ impl App {
 
         // Middle button always pans. A shape being drawn with the left
         // button held follows the pointer over the moving page (#1923).
-        if response.dragged_by(PointerButton::Middle) {
-            self.pan_drag(response.drag_delta(), &response.ctx);
+        if self.middle_pan(response) {
             if matches!(self.drag, Drag::Box { .. })
                 && response.ctx.input(|i| i.pointer.primary_down())
             {

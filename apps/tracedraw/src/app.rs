@@ -2099,6 +2099,9 @@ pub struct App {
     pub benchmark: crate::ui::benchmark::Bench,
     /// The pan's slide after a flick (#831).
     pub pan_inertia: crate::view_motion::PanInertia,
+    /// Where the view last panned to under a middle-button drag: the
+    /// next move pans from there (#6394).
+    pub middle_pan_at: Option<egui::Pos2>,
     /// The Font Sampler docker.
     pub font_sampler: crate::ui::font_sampler::FontSampler,
     /// View > Draw in Perspective.
@@ -4198,6 +4201,7 @@ impl App {
             wheel_warp: None,
             benchmark: Default::default(),
             pan_inertia: Default::default(),
+            middle_pan_at: None,
             font_sampler: Default::default(),
             perspective: None,
             effect_picker: Default::default(),
