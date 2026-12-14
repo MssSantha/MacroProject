@@ -3493,6 +3493,8 @@ impl Renderer<'_> {
                 let mut paint = Paint::default();
                 paint.anti_alias = self.flags.anti_alias;
                 paint.set_color_rgba8(208, 208, 208, 255);
+                // Over the objects beneath without hiding them (#6383).
+                paint.blend_mode = tiny_skia::BlendMode::Multiply;
                 self.pixmap
                     .fill_path(&sk, &paint, FillRule::Winding, Transform::identity(), None);
                 // Corner to corner, the mark of a picture left out
@@ -4044,6 +4046,10 @@ impl Renderer<'_> {
             1.0,
             t,
         );
+        // Multiplied over what is drawn already: on the paper it shows
+        // as before, and the hairlines of the objects beneath it stay in
+        // view (#6383).
+        paint.blend_mode = tiny_skia::BlendMode::Multiply;
         self.pixmap.fill_path(sk, &paint, FillRule::Winding, Transform::identity(), None);
         true
     }
@@ -13120,6 +13126,41 @@ mod tests {
                 .unwrap();
             assert!(darkest < 120, "a diagonal at {x}, {y}: {darkest}");
         }
+    }
+
+    /// #6383: in the Wireframe view a picture over other objects leaves
+    /// their hairlines in view; on the paper it looks as before.
+    #[test]
+    fn wireframe_pictures_leave_the_outlines_beneath_in_view() {
+        let mut photo = Pixmap::new(2, 2).unwrap();
+        photo.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        let png = photo.encode_png().unwrap();
+        let mut picture = Shape::new(
+            ShapeId(2),
+            ShapeKind::Bitmap {
+                rect: Rect::new(10.0, 10.0, 90.0, 90.0),
+                width_px: 2,
+                height_px: 2,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        picture.fill = Fill::None;
+        let beneath = rect(1, Rect::new(30.0, 30.0, 70.0, 70.0), Color::rgb8(255, 0, 0));
+        let opts = RenderOptions {
+            wireframe: true,
+            ..RenderOptions::default()
+        };
+        let (alone, page) = doc_with(vec![picture.clone()]);
+        let alone = render_page_image_with(&alone, page, 25.4, &opts).unwrap();
+        let (doc, page) = doc_with(vec![beneath, picture]);
+        let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
+        let pale = px(&alone, 50, 30).0;
+        // The hairline of the square's left side, beneath the picture.
+        let darkest = (28..=32).map(|x| px(&pm, x, 50).0).min().unwrap();
+        assert!(darkest + 60 < pale, "hairline beneath: {darkest} vs {pale}");
+        // Where nothing is beneath, the picture is as pale as alone.
+        assert_eq!(px(&pm, 50, 20), px(&alone, 50, 20));
     }
 
     #[test]
