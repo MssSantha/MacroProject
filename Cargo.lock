@@ -4676,6 +4676,8 @@ dependencies = [
 name = "tracedraw-thumbnailer"
 version = "0.60.2"
 dependencies = [
+ "serde",
+ "serde_json",
  "tiny-skia",
  "tracedraw-cdr",
  "tracedraw-core",
