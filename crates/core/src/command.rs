@@ -1551,6 +1551,12 @@ impl Command {
                                 sp.fill = None;
                             }
                         }
+                        // A table is drawn from its cells: the fill is
+                        // the background of the cells without one of
+                        // their own (#6373).
+                        if let ShapeKind::Table(t) = &mut s.kind {
+                            t.cell_fill = fill.clone();
+                        }
                     });
                 }
             }
@@ -1570,6 +1576,11 @@ impl Command {
                             for sp in spans {
                                 sp.outline = None;
                             }
+                        }
+                        // A table's outline is its border, on the cell
+                        // edges without one of their own (#6373).
+                        if let ShapeKind::Table(t) = &mut s.kind {
+                            t.border = stroke.clone();
                         }
                     });
                 }
@@ -1598,6 +1609,11 @@ impl Command {
                                 }
                             }
                         }
+                        // A table's border, on the cell edges without one
+                        // of their own (#6373).
+                        if let ShapeKind::Table(t) = &mut s.kind {
+                            t.border = Some(crate::patch::patch_stroke(t.border.as_ref(), stroke, fields));
+                        }
                     });
                 }
             }
@@ -1611,7 +1627,12 @@ impl Command {
                 }
                 for id in shapes {
                     for_group_deep(any_mut(doc, *id)?, &mut |s| {
-                        s.fill = crate::patch::patch_fill(&s.fill, fill, fields)
+                        s.fill = crate::patch::patch_fill(&s.fill, fill, fields);
+                        // A table's background, for its cells without a
+                        // fill of their own (#6373).
+                        if let ShapeKind::Table(t) = &mut s.kind {
+                            t.cell_fill = crate::patch::patch_fill(&t.cell_fill, fill, fields);
+                        }
                     });
                 }
             }

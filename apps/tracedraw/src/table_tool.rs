@@ -1372,6 +1372,63 @@ mod tests {
         assert!(!app.pick_table_cell(Point::new(500.0, 500.0), CellPick::One));
     }
 
+    /// A palette colour on a whole table selected with the Pick tool
+    /// fills its cells and colours its borders, as on any other object;
+    /// it went to the object's own fill and outline, which a table does
+    /// not show, so nothing changed (#6373). A cell with a fill or a
+    /// border of its own keeps it; one undo gives each back.
+    #[test]
+    fn a_palette_colour_on_a_whole_table_fills_its_cells_and_colours_its_borders() {
+        use tracedraw_core::table::EdgeBorder;
+        use tracedraw_core::Color;
+        let (mut app, id) = app_with_table();
+        app.tool = Tool::Pick;
+        app.table_edit = None;
+        app.select(vec![id]);
+        let shown = |app: &App| {
+            let s = app.doc().find_shape(id).expect("table").clone();
+            s.expand(&app.doc().symbols)
+        };
+        let (green, red, blue) = (
+            Color::rgb8(0, 160, 0),
+            Color::rgb8(200, 0, 0),
+            Color::rgb8(0, 0, 200),
+        );
+        let mut t = table(&app);
+        t.cells[5].fill = Some(Fill::Solid(blue));
+        t.cells[5].borders.top = EdgeBorder::Stroke(Box::new(Stroke::hairline(blue)));
+        app.set_table_as(id, t, "test");
+        app.apply_fill(Fill::Solid(green));
+        let fills: Vec<Fill> = shown(&app)
+            .iter()
+            .filter(|s| matches!(s.kind, ShapeKind::Rect { .. }))
+            .map(|s| s.fill.clone())
+            .collect();
+        assert_eq!(fills.len(), 12, "{fills:?}");
+        assert_eq!(
+            fills.iter().filter(|f| **f == Fill::Solid(green)).count(),
+            11,
+            "{fills:?}"
+        );
+        assert_eq!(table(&app).cells[5].fill, Some(Fill::Solid(blue)));
+        let width = table(&app).border.as_ref().map(|b| b.width);
+        app.apply_outline_color(Some(red));
+        let t = table(&app);
+        assert_eq!(t.border.as_ref().map(|b| b.color), Some(red));
+        assert_eq!(t.border.as_ref().map(|b| b.width), width, "the width stays");
+        assert!(matches!(&t.cells[5].borders.top, EdgeBorder::Stroke(s) if s.color == blue));
+        let lines: Vec<_> = shown(&app).into_iter().filter_map(|s| s.stroke).collect();
+        assert!(lines.iter().any(|s| s.color == red), "{lines:?}");
+        // No Color on the right takes the table's border away.
+        app.apply_outline_color(None);
+        assert!(table(&app).border.is_none());
+        app.undo();
+        app.undo();
+        assert_eq!(table(&app).border.as_ref().map(|b| b.color), Some(Color::BLACK));
+        app.undo();
+        assert_eq!(table(&app).cell_fill, Fill::None);
+    }
+
     /// A palette click goes to the cells chosen with the Pick tool
     /// (Ctrl+click) or the Shape tool, not to the whole table nor to its
     /// first cell: left fills them, right colours their borders (#2707).
