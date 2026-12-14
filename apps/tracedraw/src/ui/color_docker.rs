@@ -226,21 +226,17 @@ fn hsb_square(p: &Painter, r: Rect, hue: f32, n: usize) {
 
 /// The screen colours of the viewer's square for `hue` in `model`, as an
 /// `(n + 1)` x `(n + 1)` grid of vertex colours, row by row from the top:
-/// in CMYK the look of the inks each point gives (#907), else the
-/// saturation and brightness of the hue.
+/// in CMYK the look of the inks each point gives (#907), in RGB that of
+/// its colour through the RGB profile (#6064), else the saturation and
+/// brightness of the hue.
 fn square_colors(hue: f32, model: &str, n: usize) -> Vec<Color32> {
     let n = n.max(1);
-    let cmyk = model == "CMYK";
     let mut out = Vec::with_capacity((n + 1) * (n + 1));
     for j in 0..=n {
         for i in 0..=n {
             let s = i as f32 / n as f32;
             let v = 1.0 - j as f32 / n as f32;
-            out.push(to32(if cmyk {
-                crate::ui::color_picker::from_viewer(hue, s, v, model).to_rgb_f32()
-            } else {
-                tracedraw_core::color::hsb_to_rgb(hue, s, v)
-            }));
+            out.push(viewer_look(hue, s, v, model));
         }
     }
     out
@@ -256,14 +252,20 @@ fn cached_square_colors(
     model: &str,
     n: usize,
 ) -> std::sync::Arc<Vec<Color32>> {
-    let cmyk = model == "CMYK";
-    let engine = if cmyk {
+    // The models shown through the profiles: a change of profile
+    // recomputes their squares.
+    let managed = match model {
+        "CMYK" => 1u8,
+        "RGB" => 2,
+        _ => 0,
+    };
+    let engine = if managed > 0 {
         tracedraw_core::color::engine::icc().map_or(0usize, |e| std::sync::Arc::as_ptr(&e) as usize)
     } else {
         0
     };
-    let key = (hue.to_bits(), cmyk, n, engine);
-    type Cached = (u32, bool, usize, usize);
+    let key = (hue.to_bits(), managed, n, engine);
+    type Cached = (u32, u8, usize, usize);
     let id = id.with("colors");
     if let Some((k, c)) = ui.data(|d| d.get_temp::<(Cached, std::sync::Arc<Vec<Color32>>)>(id)) {
         if k == key {
@@ -305,17 +307,13 @@ fn color_square(p: &Painter, r: Rect, colors: &[Color32], n: usize) {
 }
 
 /// The hue strip, red at the top through the spectrum to red again: each
-/// hue's pure screen colour, or in CMYK the look of its solid inks.
+/// hue's pure colour as `viewer_look` shows it in `model`.
 fn hue_strip(p: &Painter, r: Rect, model: &str) {
     let mut mesh = Mesh::default();
     let n = 36u32;
     for k in 0..=n {
         let t = k as f32 / n as f32;
-        let c = to32(if model == "CMYK" {
-            crate::ui::color_picker::from_viewer(t * 360.0, 1.0, 1.0, model).to_rgb_f32()
-        } else {
-            tracedraw_core::color::hsb_to_rgb(t * 360.0, 1.0, 1.0)
-        });
+        let c = viewer_look(t * 360.0, 1.0, 1.0, model);
         let y = r.top() + r.height() * t;
         mesh.colored_vertex(Pos2::new(r.left(), y), c);
         mesh.colored_vertex(Pos2::new(r.right(), y), c);
@@ -457,10 +455,23 @@ fn triangle_sb(t: [Pos2; 3], p: Pos2) -> (f32, f32) {
 }
 
 /// The screen look of hue `h`, saturation `s`, brightness `b` in
-/// `model`: in CMYK the look of the inks the point gives.
+/// `model`: in CMYK the look of the inks the point gives, in RGB that of
+/// the colour it gives, both as the swatches show it, so through the
+/// colour profiles (#6064).
 fn viewer_look(h: f32, s: f32, b: f32, model: &str) -> Color32 {
-    to32(if model == "CMYK" {
-        crate::ui::color_picker::from_viewer(h, s, b, model).to_rgb_f32()
+    viewer_look_through(h, s, b, model, Color::to_rgb_f32)
+}
+
+/// [`viewer_look`] with the screen conversion `screen`.
+fn viewer_look_through(
+    h: f32,
+    s: f32,
+    b: f32,
+    model: &str,
+    screen: impl Fn(Color) -> [f32; 3],
+) -> Color32 {
+    to32(if matches!(model, "CMYK" | "RGB") {
+        screen(crate::ui::color_picker::from_viewer(h, s, b, model))
     } else {
         tracedraw_core::color::hsb_to_rgb(h, s, b)
     })
@@ -2006,6 +2017,23 @@ pub(crate) mod tests {
         let rgb = square_colors(0.0, "RGB", n);
         assert_eq!(rgb[n * (n + 1)], Color32::BLACK);
         assert_eq!(rgb[n], Color32::from_rgb(255, 0, 0));
+    }
+
+    /// #6064: the viewer paints an RGB or CMYK point as its colour shows
+    /// on screen, so through the colour profile, as the swatches do.
+    #[test]
+    fn the_viewer_paints_rgb_through_the_screen_conversion() {
+        // Stands for a profile: red and green change places.
+        let screen = |c: Color| {
+            let [r, g, b] = c.to_rgb_f32();
+            [g, r, b]
+        };
+        let red = Color32::from_rgb(255, 0, 0);
+        let green = Color32::from_rgb(0, 255, 0);
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "RGB", screen), green);
+        // HSB and the other models keep the plain square of the hue.
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "HSB", screen), red);
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "Gray", screen), red);
     }
 
     /// The docker's viewer makes a colour of the chosen model, and in
