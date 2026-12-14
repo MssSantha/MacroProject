@@ -192,6 +192,23 @@ change marked `TraceDraw:` in a comment.
   upstream counterpart: carry it over, or drop it once no supported card
   needs it.
 
+## egui 0.36.2
+
+- Change: `widgets/button.rs`, the frame a button leaves off while it is
+  not hovered (`Button::selectable` when not selected, and
+  `frame_when_inactive(false)`, the rows of drop-down lists, tabs and
+  menu items) keeps the room its stroke and outer margin take, drawn in
+  no colour (#6328). The frame's inner margin already leaves out the
+  width of its stroke, so without the stroke such a button was that
+  width smaller on each side than while hovered, grew as the pointer
+  came over it, and pushed the rows and buttons after it along.
+  TraceDraw's test `rows_framed_only_under_the_pointer_keep_their_place`
+  (`apps/tracedraw/src/ui/propbar.rs`) runs it. The licence texts, which
+  the published crate leaves out, are egui's `LICENSE-MIT` and
+  `LICENSE-APACHE` at tag 0.36.2, as for eframe.
+- Upstream: drop the copy when moving to egui 0.37 or later, after
+  checking that the test still passes there.
+
 ## winit 0.30.13
 
 - Change: Linux touchpad pinches emit the existing `PinchGesture` event for

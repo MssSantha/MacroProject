@@ -5704,6 +5704,66 @@ mod tests {
         }
     }
 
+    /// #6328: rows and buttons that show their frame only under the
+    /// pointer (selectable rows of the drop-down lists, the tabs of the
+    /// Print dialog, menu items) keep their size when the pointer passes
+    /// over them, so the ones after them don't jump; they grew by the
+    /// width of the frame's stroke on each side while hovered.
+    #[test]
+    fn rows_framed_only_under_the_pointer_keep_their_place() {
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let mut seen: std::collections::HashMap<String, Vec<egui::Pos2>> = Default::default();
+        for frame in 0..40 {
+            let mut events = vec![];
+            if frame >= 2 {
+                let y = 4.0 + (frame - 2) as f32 * 6.0;
+                events.push(egui::Event::PointerMoved(egui::pos2(30.0, y)));
+                events.push(egui::Event::PointerMoved(egui::pos2(230.0, y)));
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        for i in 0..8 {
+                            ui.selectable_label(i == 3, format!("row {i}"));
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        for i in 0..8 {
+                            ui.add(egui::Button::new(format!("item {i}")).frame_when_inactive(false));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        for i in 0..4 {
+                            ui.add(egui::Button::selectable(i == 0, format!("tab {i}")));
+                        }
+                    });
+                });
+            });
+            out.textures_delta.clear();
+            for c in &out.shapes {
+                if let egui::Shape::Text(t) = &c.shape {
+                    seen.entry(t.galley.text().to_string()).or_default().push(t.pos);
+                }
+            }
+        }
+        assert!(seen.contains_key("row 7") && seen.contains_key("item 7"));
+        for (text, at) in &seen {
+            assert!(
+                at.iter().all(|p| (p.y - at[0].y).abs() < 0.5 && (p.x - at[0].x).abs() < 0.5),
+                "{text} moved: {at:?}"
+            );
+        }
+    }
+
     /// #5434: a row of the outline width list is as wide as the list, so
     /// the pointer near the list's right edge is over a row and its
     /// highlight reaches that edge.
