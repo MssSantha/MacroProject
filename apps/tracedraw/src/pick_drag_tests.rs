@@ -36173,3 +36173,53 @@ fn delete_right_after_a_node_marquee_deletes_its_nodes() {
         );
     }
 }
+
+/// Two clip frames of other sizes picked together: the clip bar shows
+/// Fit Contents, and Fit Proportionally fits each frame's contents to
+/// its own box (#6414: the bar showed only for one frame).
+#[test]
+fn the_clip_bar_fits_the_contents_of_several_frames() {
+    let (ctx, mut app, rect) = setup();
+    let clip = |app: &mut App, r: Rect, inside: Rect| {
+        let frame = app
+            .new_shape(ShapeKind::Rect { rect: r, radius: 0.0, corners: None })
+            .expect("frame");
+        let pic = app
+            .new_shape(ShapeKind::Rect { rect: inside, radius: 0.0, corners: None })
+            .expect("contents");
+        app.place_inside(vec![pic], frame);
+        (frame, pic)
+    };
+    let (a, pa) = clip(&mut app, Rect::new(80.0, 10.0, 120.0, 50.0), Rect::new(85.0, 15.0, 95.0, 25.0));
+    let (b, pb) = clip(&mut app, Rect::new(130.0, 10.0, 210.0, 30.0), Rect::new(135.0, 12.0, 140.0, 17.0));
+    app.run(tracedraw_core::Command::DeleteShapes { shapes: vec![rect] });
+    app.select(vec![a, b]);
+    let find = |shapes: &[egui::Shape], label: &str| {
+        shapes.iter().find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
+                Some(t.pos + egui::vec2(4.0, 4.0))
+            }
+            _ => None,
+        })
+    };
+    let none = Modifiers::NONE;
+    let fit = crate::i18n::tr("clip.fit_contents");
+    // The bar settles over a frame or two.
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        shapes = frame_shapes(&ctx, &mut app, Vec::new());
+    }
+    let at = find(&shapes, &fit).expect("Fit Contents on the bar");
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], none);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Primary, none)], none);
+    let label = crate::i18n::tr("clip.fit_proportional");
+    let item = find(&frame_shapes(&ctx, &mut app, Vec::new()), &label).expect("the list");
+    frame(&ctx, &mut app, vec![Event::PointerMoved(item)], none);
+    frame(&ctx, &mut app, vec![button(item, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(item, false, PointerButton::Primary, none)], none);
+    let inside = |id| app.doc().shape_on_page(id).expect("contents").bounds();
+    let (ia, ib) = (inside(pa), inside(pb));
+    assert!((ia.width() - 40.0).abs() < 1e-6 && (ia.center().x - 100.0).abs() < 1e-6, "{ia:?}");
+    assert!((ib.height() - 20.0).abs() < 1e-6 && (ib.center().x - 170.0).abs() < 1e-6, "{ib:?}");
+}

@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Fix: right-click on a toolbox button, Customize: the list now starts with that button's Properties and, for a tool, Tool Options..., which opens the tool's page of the Options (#6413).
+- Fix: Copy Contents From fits the copied contents to each frame of another size, centre on centre and in proportion: contents that fill their frame fill every frame, contents inside it stay inside. With several clip frames selected, the clip bar offers Fit Contents for all of them at once (#6414).
 
 ## 0.61.0 (2026-12-15)
 
