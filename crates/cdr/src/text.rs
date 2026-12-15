@@ -89,7 +89,7 @@ pub(crate) fn decode_utf16le(b: &[u8]) -> String {
 /// The code page a font record's character set names (the Windows
 /// character set values): Latin (0, and the default, OEM and unknown
 /// sets) reads as Windows-1252.
-fn charset_encoding(charset: u8) -> Option<&'static encoding_rs::Encoding> {
+pub(crate) fn charset_encoding(charset: u8) -> Option<&'static encoding_rs::Encoding> {
     use encoding_rs::*;
     Some(match charset {
         128 => SHIFT_JIS,

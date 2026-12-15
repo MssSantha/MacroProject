@@ -825,6 +825,43 @@ fn cp1252(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The character sets a text of versions 7 to 11 may be written in when
+/// Windows-1252 has no byte for its letters, in the order they are tried:
+/// Thai, Cyrillic, Greek, Central European, Turkish, Baltic, Hebrew,
+/// Arabic, Vietnamese, then the double-byte sets of Japanese, Simplified
+/// Chinese, Korean and Traditional Chinese.
+const OLD_CHARSETS: [u8; 13] = [222, 204, 161, 238, 162, 186, 177, 178, 163, 128, 134, 129, 136];
+
+/// The bytes of `s` in the code page of the character set `charset`
+/// (0: Windows-1252), or `None` when a letter has none there.
+fn charset_bytes(s: &str, charset: u8) -> Option<Vec<u8>> {
+    if charset == 0 {
+        return cp1252(s);
+    }
+    let enc = crate::text::charset_encoding(charset)?;
+    let (bytes, _, unmappable) = enc.encode(s);
+    (!unmappable).then(|| bytes.into_owned())
+}
+
+/// The bytes of the text `s` of a version 7 to 11 file, whose letters
+/// are one byte (two in a double-byte set) in the code page of the
+/// character set of their font's record (#6429: Thai text went out as
+/// "?", only Windows-1252 was written). `known` is the set the font's
+/// record already took for another text; with none yet, the first set
+/// that holds every letter, which the record then takes. Plain ASCII
+/// text fits any set and decides none. `None` when no set fits.
+fn old_text_bytes(s: &str, known: Option<u8>) -> Option<(Vec<u8>, Option<u8>)> {
+    if s.is_ascii() {
+        return Some((s.as_bytes().to_vec(), None));
+    }
+    match known {
+        Some(cs) => charset_bytes(s, cs).map(|b| (b, Some(cs))),
+        None => std::iter::once(0)
+            .chain(OLD_CHARSETS)
+            .find_map(|cs| charset_bytes(s, cs).map(|b| (b, Some(cs)))),
+    }
+}
+
 /// The one byte a letter of a version 12+ text record takes, or `None`
 /// when it must go out as a marked UTF-16 unit: the byte is the letter's
 /// own code point, so only U+0000 to U+00FF have one. The program that
@@ -3181,10 +3218,11 @@ fn font_record(
     id: u16,
     family: &str,
     flags: u32,
+    charset: u8,
     face: Option<&fonts::FaceRecord>,
 ) -> Vec<u8> {
     let mut b = Buf::default();
-    b.u16(id).u16(0).u32(flags);
+    b.u16(id).u16(u16::from(charset)).u32(flags);
     let face = face.filter(|f| f.embedded && v.redirects());
     match face {
         Some(f) => b.bytes(&f.panose),
@@ -3209,8 +3247,11 @@ fn font_record(
         }
         b.pad_to(296);
     } else {
-        let mut name =
-            cp1252(family).unwrap_or_else(|| family.bytes().filter(|c| c.is_ascii()).collect());
+        // In the code page of the record's character set, as the
+        // reader takes it.
+        let mut name = charset_bytes(family, charset)
+            .or_else(|| cp1252(family))
+            .unwrap_or_else(|| family.bytes().filter(|c| c.is_ascii()).collect());
         name.truncate(73);
         b.bytes(&name).pad_to(92);
     }
@@ -4833,6 +4874,10 @@ struct Writer<'a> {
     outlines: Vec<Vec<u8>>,
     outline_ids: HashMap<String, u32>,
     fonts: Vec<(u16, String)>,
+    /// The character set each font's record names in versions 7 to 11,
+    /// taken from the first text set in it that Windows-1252 cannot
+    /// hold (see [`old_text_bytes`]); 0 (Latin) for the rest.
+    font_charsets: HashMap<u16, u8>,
     bitmaps: Vec<Vec<u8>>,
     /// Bitmap pattern fills already written, matched by their picture's
     /// content (the pointer first, then the bytes) and size.
@@ -5066,6 +5111,7 @@ impl<'a> Writer<'a> {
             outlines: Vec::new(),
             outline_ids: HashMap::new(),
             fonts: Vec::new(),
+            font_charsets: HashMap::new(),
             bitmaps: Vec::new(),
             next_usdn: 1,
             static_ids: HashMap::new(),
@@ -5439,7 +5485,14 @@ impl<'a> Writer<'a> {
                 for flags in faces {
                     fonts.push(chunk(
                         b"font",
-                        font_record(v, *id, f, flags, record_of(*id, flags)),
+                        font_record(
+                            v,
+                            *id,
+                            f,
+                            flags,
+                            self.font_charsets.get(id).copied().unwrap_or(0),
+                            record_of(*id, flags),
+                        ),
                     ));
                 }
             }
@@ -8122,11 +8175,19 @@ impl<'a> Writer<'a> {
                 for number in &record_of_letter {
                     t.u8(0).u8(0).u8(number << 1).u8(0);
                 }
-                let bytes = cp1252(&text).unwrap_or_else(|| {
-                    text.chars()
+                let known = self.font_charsets.get(&base.font).copied();
+                let bytes = match old_text_bytes(&text, known) {
+                    Some((bytes, cs)) => {
+                        if let (None, Some(cs)) = (known, cs) {
+                            self.font_charsets.insert(base.font, cs);
+                        }
+                        bytes
+                    }
+                    None => text
+                        .chars()
                         .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
-                        .collect()
-                });
+                        .collect(),
+                };
                 t.bytes(&bytes);
             }
             t.u8(0); // no per-letter path data

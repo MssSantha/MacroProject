@@ -1892,7 +1892,7 @@ fn records_have_the_sizes_of_the_versions_files() {
         );
         assert_eq!(fild(Ver(v), 1, &Fill::None).len(), none, "{v}");
         assert_eq!(
-            font_record(Ver(v), 1, "Arial", 0x40, None).len(),
+            font_record(Ver(v), 1, "Arial", 0x40, 0, None).len(),
             if v >= 12 { 296 } else { 92 },
             "{v}"
         );
@@ -12237,4 +12237,52 @@ fn the_defaults_for_new_graphics_survive_saving() {
         let (back, _) = crate::open_bytes(&document_to_cdr_version(&plain, v), "back").expect("reads back");
         assert_eq!(back.defaults.graphic, plain.defaults.graphic, "{v}");
     }
+}
+
+/// #6429: text of versions 7 to 11 is one byte a letter in the code page
+/// of its font record's character set; only Windows-1252 was written, so
+/// Thai (and Cyrillic, Greek ...) went out as "?". The font record now
+/// names the set its text needs and the letters go in that code page.
+#[test]
+fn old_versions_keep_thai_and_cyrillic_text_in_their_fonts_code_page() {
+    let mut doc = Document::new("t", Size::new(200.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let texts = [
+        ("สวัสดีครับ Thai", "Tahoma"),
+        ("Привет мир", "Arial"),
+        ("plain", "Tahoma"),
+        ("café", "Verdana"),
+    ];
+    let shapes = texts
+        .iter()
+        .enumerate()
+        .map(|(i, (t, f))| {
+            let mut s = text_shape(&mut ids, vec![TextSpan::new(*t, *f, 12.0)], TextAlign::Left);
+            s.transform = Affine::translate((10.0, 10.0 + 20.0 * i as f64));
+            s
+        })
+        .collect();
+    doc.pages[0].layers[0].shapes = shapes;
+    doc.set_ids(ids);
+    for v in 7..=11 {
+        let bytes = document_to_cdr_version(&doc, v);
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let mut read: Vec<String> = Vec::new();
+        let mut all = Vec::new();
+        shapes_on_page(&back.pages[0].layers[0].shapes, Affine::IDENTITY, &mut all);
+        for (_, s) in &all {
+            if let ShapeKind::Text { spans, .. } = &s.kind {
+                read.push(spans.iter().map(|s| s.text.as_str()).collect());
+            }
+        }
+        for (t, _) in texts {
+            assert!(
+                read.iter().any(|r| r == t),
+                "{v}: {t:?} not in {read:?} {:?}",
+                rep.warnings
+            );
+        }
+    }
+    assert_eq!(super::old_text_bytes("สวัสดี", Some(0)), None);
+    assert_eq!(super::old_text_bytes("abc", Some(222)).map(|(_, c)| c), Some(None));
 }
