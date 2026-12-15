@@ -14485,3 +14485,5 @@ options.recent_as_tiles = "Legutóbbi dokumentumok nagy bélyegképekként" # mt
 options.recent_as_tiles_tip = "Az üdvözlőképernyő a legutóbbi dokumentumokat lista helyett rácsba rendezett nagy bélyegképekként mutatja." # mt
 menu.window.workspace_essential = "Alapvető" # mt
 welcome.ws_essential_desc = "A legkevesebb: nincs szabványos eszköztár, panel és vonalzó, rövid menük" # mt
+options.transparency_slider = "Átlátszóság-csúszka a lapon" # mt
+options.transparency_slider_tip = "Az Átlátszóság eszközzel az átlátszóság nélküli vagy egyenletesen átlátszó kijelölés alatt csúszka jelenik meg a lapon: húzza vagy kattintson rá az átlátszóság beállításához." # mt

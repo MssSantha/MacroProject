@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Son belgeler büyük küçük resimler olarak" # mt
 options.recent_as_tiles_tip = "Hoş geldiniz ekranı son belgeleri liste yerine ızgarada büyük küçük resimler olarak gösterir." # mt
 menu.window.workspace_essential = "Temel" # mt
 welcome.ws_essential_desc = "En az şey: standart çubuk, paneller ve cetveller yok, kısa menüler" # mt
+options.transparency_slider = "Sayfada saydamlık kaydırıcısı" # mt
+options.transparency_slider_tip = "Saydamlık aracıyla, saydamlığı olmayan veya düzgün saydamlığı olan bir seçimin altında sayfada bir kaydırıcı görünür: ne kadar saydam olacağını ayarlamak için sürükleyin veya üzerine tıklayın." # mt

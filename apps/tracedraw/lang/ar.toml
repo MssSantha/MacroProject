@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "المستندات الأخيرة كمصغرات كب
 options.recent_as_tiles_tip = "تعرض شاشة الترحيب المستندات الأخيرة كمصغرات كبيرة في شبكة بدلًا من القائمة." # mt
 menu.window.workspace_essential = "الأساسي" # mt
 welcome.ws_essential_desc = "أقل ما يمكن: بلا شريط قياسي أو لوحات أو مساطر، وقوائم قصيرة" # mt
+options.transparency_slider = "شريط تمرير الشفافية على الصفحة" # mt
+options.transparency_slider_tip = "مع أداة الشفافية، يظهر تحت التحديد الذي ليس له شفافية أو له شفافية منتظمة شريط تمرير على الصفحة: اسحبه أو انقر على طوله لضبط مقدار الشفافية." # mt

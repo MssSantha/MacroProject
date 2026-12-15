@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "最近使った文書を大きなサムネイルで" 
 options.recent_as_tiles_tip = "ようこそ画面で最近使った文書をリストではなく大きなサムネイルのグリッドで表示します。" # mt
 menu.window.workspace_essential = "エッセンシャル" # mt
 welcome.ws_essential_desc = "最小限: 標準バー、パネル、定規なし、短いメニュー" # mt
+options.transparency_slider = "ページ上の透明度スライダー" # mt
+options.transparency_slider_tip = "透明ツールで、透明度なしまたは均一な透明度の選択範囲の下にスライダーがページ上に表示されます。ドラッグするかクリックして透明度を設定します。" # mt

@@ -2951,6 +2951,30 @@ impl App {
                 }
             }
             Tool::Transparency => {
+                // The on-page slider under the selection (an option,
+                // #6412): a click or a drag on it sets the amount; it wins
+                // over the rest.
+                let at = self.view.to_screen(p);
+                if response.drag_started_by(PointerButton::Primary) {
+                    let press = response.ctx.input(|i| i.pointer.press_origin()).unwrap_or(at);
+                    self.transparency_slider_drag = self.transparency_slider_at(press).is_some();
+                }
+                if self.transparency_slider_drag {
+                    if response.dragged_by(PointerButton::Primary) || response.drag_started() {
+                        let amount = self.transparency_slider_amount(at);
+                        self.set_object_transparency(amount);
+                    }
+                    if response.drag_stopped() {
+                        self.transparency_slider_drag = false;
+                    }
+                    return;
+                }
+                if response.clicked_by(PointerButton::Primary) {
+                    if let Some(amount) = self.transparency_slider_at(at) {
+                        self.set_object_transparency(amount);
+                        return;
+                    }
+                }
                 // The mask's nodes, as the Interactive Fill tool edits a
                 // fill's: a double click on the line adds a node, on a node
                 // removes it; a drag moves the start, the end, the skew, a

@@ -26502,6 +26502,39 @@ fn the_one_transparency_tool_clicks_uniform_and_drags_a_gradient() {
     assert!(mask_line(&app, id).is_some(), "the gradient stays");
 }
 
+/// Options > Display > transparency slider on the page (#6412): with the
+/// Transparency tool, the selected object shows a slider under it; a drag
+/// along it sets an even transparency, live and as one undo step, and a
+/// click on it sets the amount there. Off (the default), no slider.
+#[test]
+fn the_transparency_slider_on_the_page_sets_the_amount() {
+    let (ctx, mut app, id) = setup();
+    app.set_tool(Tool::Transparency);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert!(app.transparency_slider().is_none(), "off by default");
+    app.settings.transparency_slider = true;
+    let (a, b, amount) = app.transparency_slider().expect("a slider");
+    assert_eq!(amount, 0.0);
+    let along = |t: f32| egui::pos2(a.x + (b.x - a.x) * t, a.y);
+    drag(&ctx, &mut app, along(0.1), along(0.75), Modifiers::NONE, Vec::new());
+    let t = app.selection_transparency();
+    assert_eq!(t[0].kind, 1, "uniform");
+    assert!((t[0].amount - 75.0).abs() < 1.5, "{}", t[0].amount);
+    assert_eq!(app.selection, vec![id], "the object stays selected");
+    assert!((app.transparency_slider().unwrap().2 - t[0].amount).abs() < 1e-9);
+    app.undo();
+    assert!(!app.has_transparency(id), "one undo step");
+    // A click on the track.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let p = along(0.5);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(p)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![button(p, true, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![button(p, false, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+    let t = app.selection_transparency();
+    assert!((t[0].amount - 50.0).abs() < 1.5, "{}", t[0].amount);
+    assert_eq!(app.selection, vec![id]);
+}
+
 /// Ctrl keeps an Interactive Fill drag to the constrain angle, as its
 /// page says (#1661).
 #[test]

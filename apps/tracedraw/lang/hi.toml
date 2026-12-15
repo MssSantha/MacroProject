@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "हाल के दस्तावेज़ बड�
 options.recent_as_tiles_tip = "स्वागत स्क्रीन हाल के दस्तावेज़ों को सूची के बजाय ग्रिड में बड़े थंबनेल के रूप में दिखाती है।" # mt
 menu.window.workspace_essential = "आवश्यक" # mt
 welcome.ws_essential_desc = "सबसे कम: मानक बार, पैनल और रूलर नहीं, छोटे मेनू" # mt
+options.transparency_slider = "पृष्ठ पर पारदर्शिता स्लाइडर" # mt
+options.transparency_slider_tip = "पारदर्शिता टूल के साथ, बिना पारदर्शिता या एकसमान पारदर्शिता वाले चयन के नीचे पृष्ठ पर एक स्लाइडर दिखता है: पारदर्शिता तय करने के लिए इसे खींचें या इस पर क्लिक करें।" # mt

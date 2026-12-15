@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "最近文档显示为大缩略图" # mt
 options.recent_as_tiles_tip = "欢迎屏幕以网格中的大缩略图显示最近文档，而不是列表。" # mt
 menu.window.workspace_essential = "精简" # mt
 welcome.ws_essential_desc = "最少内容：无标准栏、面板和标尺，菜单精简" # mt
+options.transparency_slider = "页面上的透明度滑块" # mt
+options.transparency_slider_tip = "使用透明度工具时，没有透明度或为均匀透明度的选定对象下方会在页面上显示一个滑块：拖动或点击它即可设置透明程度。" # mt

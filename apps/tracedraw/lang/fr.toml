@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Documents récents en grandes vignettes" # mt
 options.recent_as_tiles_tip = "L'écran d'accueil montre les documents récents en grandes vignettes dans une grille au lieu de la liste." # mt
 menu.window.workspace_essential = "Essentiel" # mt
 welcome.ws_essential_desc = "Le strict nécessaire : sans barre standard, panneaux ni règles, menus courts" # mt
+options.transparency_slider = "Curseur de transparence sur la page" # mt
+options.transparency_slider_tip = "Avec l'outil Transparence, une sélection sans transparence ou avec une transparence uniforme affiche un curseur en dessous sur la page : faites-le glisser ou cliquez dessus pour régler sa transparence." # mt

@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Recente documenten als grote miniaturen" # mt
 options.recent_as_tiles_tip = "Het welkomstscherm toont de recente documenten als grote miniaturen in een raster in plaats van de lijst." # mt
 menu.window.workspace_essential = "Essentieel" # mt
 welcome.ws_essential_desc = "Het minste: geen standaardbalk, panelen of linialen, korte menu's" # mt
+options.transparency_slider = "Transparantieschuif op de pagina" # mt
+options.transparency_slider_tip = "Met het gereedschap Transparantie toont een selectie zonder of met gelijkmatige transparantie een schuif eronder op de pagina: sleep of klik erop om in te stellen hoe transparant ze is." # mt

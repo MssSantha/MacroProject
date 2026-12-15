@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "সাম্প্রতিক নথি বড় �
 options.recent_as_tiles_tip = "স্বাগত পর্দা সাম্প্রতিক নথিগুলো তালিকার বদলে গ্রিডে বড় থাম্বনেইল হিসেবে দেখায়।" # mt
 menu.window.workspace_essential = "প্রয়োজনীয়" # mt
 welcome.ws_essential_desc = "সবচেয়ে কম: মানক বার, প্যানেল ও রুলার নেই, ছোট মেনু" # mt
+options.transparency_slider = "পৃষ্ঠায় স্বচ্ছতা স্লাইডার" # mt
+options.transparency_slider_tip = "স্বচ্ছতা টুল দিয়ে, স্বচ্ছতাহীন বা সমান স্বচ্ছতার নির্বাচনের নিচে পৃষ্ঠায় একটি স্লাইডার দেখা যায়: কতটা স্বচ্ছ হবে তা ঠিক করতে এটি টানুন বা এর উপর ক্লিক করুন।" # mt

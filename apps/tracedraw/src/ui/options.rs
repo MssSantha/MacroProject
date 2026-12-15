@@ -1727,6 +1727,14 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.one_transparency_tool",
                 "options.one_transparency_tool_tip",
             ));
+            ui.checkbox(
+                &mut app.settings.transparency_slider,
+                tr("options.transparency_slider"),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.transparency_slider",
+                "options.transparency_slider_tip",
+            ));
             ui.checkbox(&mut app.settings.live_draw_size, tr("options.live_draw_size"))
                 .rich_tip(crate::ui::tips::pair(
                     "options.live_draw_size",

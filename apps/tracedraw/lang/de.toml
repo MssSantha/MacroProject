@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Zuletzt verwendete Dokumente als große Miniaturen" #
 options.recent_as_tiles_tip = "Der Startbildschirm zeigt die zuletzt verwendeten Dokumente als große Miniaturen in einem Raster statt als Liste." # mt
 menu.window.workspace_essential = "Essenziell" # mt
 welcome.ws_essential_desc = "Das Nötigste: ohne Standardleiste, Fenster und Lineale, kurze Menüs" # mt
+options.transparency_slider = "Transparenz-Schieberegler auf der Seite" # mt
+options.transparency_slider_tip = "Mit dem Transparenz-Werkzeug zeigt eine Auswahl ohne oder mit gleichmäßiger Transparenz darunter auf der Seite einen Schieberegler: Ziehen oder Klicken darauf stellt ein, wie transparent sie ist." # mt

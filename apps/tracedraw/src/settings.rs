@@ -1263,6 +1263,11 @@ pub struct Settings {
     /// way the toolbox shows. Off by default (#4809).
     #[serde(default)]
     pub one_transparency_tool: bool,
+    /// Options > Display: with the Transparency tool, a selection with
+    /// no transparency or an even one shows a slider under it on the
+    /// page that sets its amount (#6412). Off by default.
+    #[serde(default)]
+    pub transparency_slider: bool,
     /// Options > Display: the width and height of a rectangle, ellipse or
     /// other shape being drawn show beside it, in the drawing units, as
     /// it is dragged. Off by default (#4701).
@@ -3832,6 +3837,7 @@ impl Default for Settings {
             crop_handle_crosshair: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,
+            transparency_slider: false,
             live_draw_size: false,
             screen_ppi: default_screen_ppi(),
             zoom_right_click_out: true,

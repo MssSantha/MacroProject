@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "最近文件顯示為大縮圖" # mt
 options.recent_as_tiles_tip = "歡迎畫面以格狀大縮圖顯示最近文件，而非清單。" # mt
 menu.window.workspace_essential = "精簡" # mt
 welcome.ws_essential_desc = "最少內容：無標準列、面板與尺規，選單精簡" # mt
+options.transparency_slider = "頁面上的透明度滑桿" # mt
+options.transparency_slider_tip = "使用透明度工具時，沒有透明度或為均勻透明度的選取物件下方會在頁面上顯示一個滑桿：拖曳或點選它即可設定透明程度。" # mt

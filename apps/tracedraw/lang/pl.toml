@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Ostatnie dokumenty jako duże miniatury" # mt
 options.recent_as_tiles_tip = "Ekran powitalny pokazuje ostatnie dokumenty jako duże miniatury w siatce zamiast listy." # mt
 menu.window.workspace_essential = "Podstawowy" # mt
 welcome.ws_essential_desc = "Najmniej: bez paska standardowego, paneli i linijek, krótkie menu" # mt
+options.transparency_slider = "Suwak przezroczystości na stronie" # mt
+options.transparency_slider_tip = "Z narzędziem Przezroczystość zaznaczenie bez przezroczystości lub z jednolitą przezroczystością pokazuje pod sobą suwak na stronie: przeciągnij go lub kliknij na nim, aby ustawić przezroczystość." # mt

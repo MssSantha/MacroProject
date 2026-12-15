@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Dokumen terbaru sebagai gambar mini besar" # mt
 options.recent_as_tiles_tip = "Layar Sambutan menampilkan dokumen terbaru sebagai gambar mini besar dalam kisi, bukan daftar." # mt
 menu.window.workspace_essential = "Esensial" # mt
 welcome.ws_essential_desc = "Paling sedikit: tanpa bilah standar, panel, atau penggaris, menu pendek" # mt
+options.transparency_slider = "Penggeser transparansi di halaman" # mt
+options.transparency_slider_tip = "Dengan alat Transparansi, pilihan tanpa transparansi atau dengan transparansi rata menampilkan penggeser di bawahnya di halaman: seret atau klik di sepanjangnya untuk mengatur seberapa transparan." # mt

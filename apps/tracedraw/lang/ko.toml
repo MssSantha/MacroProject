@@ -14484,3 +14484,5 @@ options.recent_as_tiles = "최근 문서를 큰 미리보기로" # mt
 options.recent_as_tiles_tip = "시작 화면에서 최근 문서를 목록 대신 큰 미리보기 격자로 표시합니다." # mt
 menu.window.workspace_essential = "기본 필수" # mt
 welcome.ws_essential_desc = "최소 구성: 표준 막대, 패널, 눈금자 없음, 짧은 메뉴" # mt
+options.transparency_slider = "페이지의 투명도 슬라이더" # mt
+options.transparency_slider_tip = "투명도 도구에서 투명도가 없거나 균일한 투명도의 선택 영역 아래 페이지에 슬라이더가 나타납니다. 끌거나 클릭하여 투명도를 설정합니다." # mt

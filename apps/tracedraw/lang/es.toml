@@ -14483,3 +14483,5 @@ options.recent_as_tiles = "Documentos recientes como miniaturas grandes" # mt
 options.recent_as_tiles_tip = "La pantalla de bienvenida muestra los documentos recientes como miniaturas grandes en cuadrícula en lugar de la lista." # mt
 menu.window.workspace_essential = "Esencial" # mt
 welcome.ws_essential_desc = "Lo mínimo: sin barra estándar, paneles ni reglas, menús cortos" # mt
+options.transparency_slider = "Control deslizante de transparencia en la página" # mt
+options.transparency_slider_tip = "Con la herramienta Transparencia, una selección sin transparencia o con transparencia uniforme muestra un control deslizante debajo en la página: arrástrelo o haga clic en él para ajustar cuánta transparencia tiene." # mt

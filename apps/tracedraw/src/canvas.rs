@@ -437,6 +437,7 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     draw_grid_axis_controls(app, painter);
     draw_anchors(app, painter);
     draw_fountain_handles(app, painter);
+    draw_transparency_slider(app, painter);
     draw_pattern_handles(app, painter);
     draw_shadow_handles(app, painter);
     draw_shadow_edge_hint(app, painter);
@@ -2308,6 +2309,33 @@ fn draw_pattern_handles(app: &App, painter: &Painter) {
         painter.circle_filled(q, 4.5, Color32::WHITE);
         painter.circle_stroke(q, 4.5, line);
     }
+}
+
+/// The on-page transparency slider under the selection (an option,
+/// #6412): a track that fills from the left as the amount grows, a round
+/// knob at the amount, and the amount in percent beside it.
+fn draw_transparency_slider(app: &App, painter: &Painter) {
+    let Some((a, b, amount)) = app.transparency_slider() else {
+        return;
+    };
+    let line = EStroke::new(1.0, Tokens::SELECTION);
+    let track = egui::Rect::from_min_max(a - egui::vec2(0.0, 2.5), b + egui::vec2(0.0, 2.5));
+    painter.rect_filled(track, 2.0, Color32::WHITE);
+    let knob = egui::pos2(a.x + (b.x - a.x) * (amount / 100.0) as f32, a.y);
+    painter.rect_filled(
+        egui::Rect::from_min_max(track.min, egui::pos2(knob.x, track.max.y)),
+        2.0,
+        Color32::from_gray(90),
+    );
+    painter.rect_stroke(track, 2.0, line, egui::StrokeKind::Outside);
+    painter.circle(knob, 6.0, Color32::WHITE, line);
+    painter.text(
+        egui::pos2(b.x + 10.0, b.y),
+        egui::Align2::LEFT_CENTER,
+        format!("{amount:.0}%"),
+        egui::FontId::proportional(12.0),
+        Tokens::SELECTION,
+    );
 }
 
 /// Interactive Fill: the fill's nodes as the reference shows them (#330):
