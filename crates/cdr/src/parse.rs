@@ -1310,6 +1310,10 @@ pub(crate) fn parse_document_kept_data(
             }
         });
     }
+    let first_page_size = pages
+        .iter()
+        .find(|pc| !ctx.page_is_master(pc))
+        .and_then(|pc| ctx.page_own_size(pc));
     for pc in pages.iter() {
         let page_id = doc.ids_mut().page();
         let is_master = ctx.page_is_master(pc);
@@ -1317,7 +1321,17 @@ pub(crate) fn parse_document_kept_data(
             master_background = ctx.page_background(pc);
         }
         // A page may carry its own size in its `loda` (argument 19130).
-        let size = ctx.page_own_size(pc).unwrap_or(page_size);
+        // A master page has none of its own in some files, and the
+        // document's size (`mcfg`) can be the other way round than the
+        // pages': its objects are placed from the centre of the pages they
+        // show on, so they take the size of the first page (a landscape
+        // file whose master page held a grid sat 43 mm off).
+        let own = ctx.page_own_size(pc);
+        let size = if is_master && has_pages {
+            master_page_size(own, first_page_size, page_size)
+        } else {
+            own.unwrap_or(page_size)
+        };
         // A page the user named keeps the name in its `loda` (argument
         // 1000); the others get "Page N" once the master page is dropped.
         let mut page = Page {
@@ -1353,6 +1367,11 @@ pub(crate) fn parse_document_kept_data(
                 Some(t) if t & 0x0f == 0x0a => {
                     layer.visible = !layer.shapes.is_empty() && !ctx.layer_hidden(lc);
                     layer.printable = false;
+                    // What lies on a guides layer, the master page's or a
+                    // page's own, shows in the guidelines' colour, as the
+                    // file's program draws it (a grid and its diagonals,
+                    // the dimension lines kept there, show blue).
+                    guide_coloured_outlines(&mut layer.shapes, doc.metadata.guides.color);
                 }
                 _ => layer.visible = !ctx.layer_hidden(lc),
             }
@@ -1790,9 +1809,14 @@ impl<'a> Ctx<'a> {
             // group is wholly see-through; the file's own preview of the
             // #4306 drawing leaves such groups out. Kept as a black mask,
             // so the group stays in the drawing to edit.
-            _ if self.empty_vector_patterns.contains(&fill_id) => {
+            // From version 27 on (the #4306 file). A version 26 file's
+            // program draws such a group as it is: the pin of a legend
+            // whose copy holds an empty pattern shows blue beside the
+            // map's own.
+            _ if self.empty_vector_patterns.contains(&fill_id) && self.v >= 27 => {
                 Some(Fill::Solid(Color::Gray { v: 0.0 }))
             }
+            _ if self.empty_vector_patterns.contains(&fill_id) => None,
             _ => {
                 self.report.warn(format!(
                     "group transparency names fill {fill_id}, not a vector pattern; group drawn opaque"
@@ -5422,6 +5446,26 @@ impl<'a> Ctx<'a> {
     }
 
     /// `obj `: one object, built from its `loda` (attributes) and `trfd`.
+    /// The fill transform an object keeps in the `ftil` chunk beside its
+    /// `loda`: six doubles, two rows of a 2 by 3 matrix, the identity when the fill
+    /// is placed as it is. A vector pattern scaled to a fifth of its
+    /// drawing's size and turned over (a hatch kept as a pattern) stores
+    /// that here (a = 0.2399, d = -0.2399).
+    fn fill_transform(&self, oc: &Chunk) -> Option<[f64; 6]> {
+        let lgob = oc.children.iter().find(|k| k.list_type == Some(*b"lgob"))?;
+        let ftil = lgob.children.iter().find(|k| k.is(b"ftil"))?;
+        let d = self.data(ftil);
+        if d.len() < 48 {
+            return None;
+        }
+        let mut r = self.reader(d);
+        let mut t = [0.0; 6];
+        for v in &mut t {
+            *v = r.f64()?;
+        }
+        t.iter().all(|v| v.is_finite()).then_some(t)
+    }
+
     fn read_object(
         &mut self,
         oc: &Chunk,
@@ -6007,6 +6051,9 @@ impl<'a> Ctx<'a> {
             };
         }
         shape.fill = fill;
+        if let Some(t) = self.fill_transform(oc) {
+            apply_vector_pattern_transform(&mut shape.fill, t);
+        }
         // Version 16+: a fountain's colours with their own transparency
         // (#3866): the alphas are in the style string only.
         if let (Fill::Fountain(f), Some(alphas)) = (
@@ -7849,12 +7896,17 @@ impl<'a> Ctx<'a> {
                         if let Some((pts, types)) = self.read_points(&mut r, n) {
                             let (path, _closed) = build_path(&pts, &types);
                             let b = bounds_of(&pts);
+                            // The tolerance follows the picture's own size:
+                            // a picture drawn in a unit rectangle (a version
+                            // 26 file's scaled photograph) is cropped by a
+                            // few hundredths of it, far below a fixed 0.05.
+                            let tol = (rect.width().max(rect.height()) * 0.0005).max(1e-6);
                             let full = b
                                 .map(|b| {
-                                    (b.x0 - rect.x0).abs() < 0.05
-                                        && (b.y0 - rect.y0).abs() < 0.05
-                                        && (b.x1 - rect.x1).abs() < 0.05
-                                        && (b.y1 - rect.y1).abs() < 0.05
+                                    (b.x0 - rect.x0).abs() < tol
+                                        && (b.y0 - rect.y0).abs() < tol
+                                        && (b.x1 - rect.x1).abs() < tol
+                                        && (b.y1 - rect.y1).abs() < tol
                                         && n <= 5
                                 })
                                 .unwrap_or(true);
@@ -8663,6 +8715,44 @@ fn ole_link_storage(ctx: &Ctx, oc: &Chunk) -> Option<String> {
     r.skip(4);
     let n = r.u32()?;
     Some(format!("Embedding {n}"))
+}
+
+/// A vector pattern placed by an object's fill transform: the tile is
+/// the drawing's size times the scale, and a negative scale turns the
+/// drawing over inside its tile. Turns and slants, and where the tiles
+/// start, are not read yet.
+fn apply_vector_pattern_transform(fill: &mut Fill, t: [f64; 6]) {
+    let Fill::Pattern(tracedraw_core::style::Pattern::Vector {
+        shapes,
+        tile,
+        placement,
+    }) = fill
+    else {
+        return;
+    };
+    // Row by row: (a, b, x), (c, d, y).
+    let [a, b, _, c, d, _] = t;
+    let (sx, sy) = (a.abs(), d.abs());
+    if b.abs() > 1e-9 || c.abs() > 1e-9 || !(sx > 1e-6 && sy > 1e-6) {
+        return;
+    }
+    if (sx - 1.0).abs() < 1e-9 && (sy - 1.0).abs() < 1e-9 && a > 0.0 && d > 0.0 {
+        return;
+    }
+    placement.size = Some(Size::new(tile.width * sx, tile.height * sy));
+    let flip = Affine::new([
+        if a < 0.0 { -1.0 } else { 1.0 },
+        0.0,
+        0.0,
+        if d < 0.0 { -1.0 } else { 1.0 },
+        if a < 0.0 { tile.width } else { 0.0 },
+        if d < 0.0 { tile.height } else { 0.0 },
+    ]);
+    if flip != Affine::IDENTITY {
+        for s in shapes.iter_mut() {
+            s.transform = flip * s.transform;
+        }
+    }
 }
 
 /// New ids for the objects inside a shape, from the document's source.
@@ -10436,6 +10526,83 @@ fn shifted_guide(g: &tracedraw_core::document::Guide, dx: f64) -> tracedraw_core
         GuideLine::Vertical { x } => GuideLine::Vertical { x: x + dx },
         GuideLine::Angled { x, y, angle } => GuideLine::Angled { x: x + dx, y, angle },
     })
+}
+
+/// The outlines of the objects on a guides layer in the guidelines' colour.
+fn guide_coloured_outlines(shapes: &mut [Shape], color: Color) {
+    for s in shapes {
+        if let Some(stroke) = s.stroke.as_mut() {
+            stroke.color = color;
+        }
+        match &mut s.kind {
+            ShapeKind::Group { children } => guide_coloured_outlines(children, color),
+            ShapeKind::ClipFrame { frame, contents } => {
+                guide_coloured_outlines(std::slice::from_mut(&mut **frame), color);
+                guide_coloured_outlines(contents, color);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The size a master page's objects are placed by: its own when the file
+/// gives one, else the first page's, else the document's.
+fn master_page_size(own: Option<Size>, first_page: Option<Size>, document: Size) -> Size {
+    // The first page's size only when it is the document's turned the
+    // other way (a landscape file whose `mcfg` size is portrait), so a
+    // cover of another size does not move the master page's objects.
+    let turned = |p: Size| {
+        (p.width - document.height).abs() < 0.5 && (p.height - document.width).abs() < 0.5
+    };
+    own.or(first_page.filter(|p| turned(*p))).unwrap_or(document)
+}
+
+#[cfg(test)]
+mod master_page_size_tests {
+    use super::*;
+
+    #[test]
+    fn a_master_page_without_a_size_takes_the_first_pages() {
+        let portrait = Size::new(210.0, 297.0);
+        let landscape = Size::new(297.0, 210.0);
+        assert_eq!(master_page_size(None, Some(landscape), portrait), landscape);
+        assert_eq!(master_page_size(None, None, portrait), portrait);
+        // A first page of another size (a cover) leaves the master alone.
+        let cover = Size::new(150.0, 100.0);
+        assert_eq!(master_page_size(None, Some(cover), portrait), portrait);
+        let own = Size::new(100.0, 100.0);
+        assert_eq!(master_page_size(Some(own), Some(landscape), portrait), own);
+    }
+
+    #[test]
+    fn the_outlines_on_a_guides_layer_take_the_guide_colour() {
+        use tracedraw_core::geometry::Rect;
+        let mut ids = tracedraw_core::id::IdSource::default();
+        let mut line = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        line.stroke = Some(tracedraw_core::Stroke::new(Color::rgb8(0, 0, 0), 0.1));
+        let mut group = Shape::new(
+            ids.shape(),
+            ShapeKind::Group {
+                children: vec![line.clone()],
+            },
+        );
+        group.stroke = None;
+        let blue = Color::rgb8(0, 0, 255);
+        let mut shapes = vec![line, group];
+        guide_coloured_outlines(&mut shapes, blue);
+        assert_eq!(shapes[0].stroke.as_ref().map(|s| s.color), Some(blue));
+        let ShapeKind::Group { children } = &shapes[1].kind else {
+            panic!("a group");
+        };
+        assert_eq!(children[0].stroke.as_ref().map(|s| s.color), Some(blue));
+    }
 }
 
 /// The master layers of a book on facing pages, whose objects are
@@ -13865,6 +14032,95 @@ pub(crate) mod tests {
             }
             other => panic!("expected a ClipFrame, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_crop_of_a_few_hundredths_of_a_small_picture_still_crops() {
+        // Same bitmap as the test below, placed in a 25.4 mm square.
+        let mut bmp = u32s(&[42]);
+        bmp.extend_from_slice(&[0; 50]);
+        bmp.extend_from_slice(&u32s(&[5, 0, 2, 2, 0, 24, 0, 16]));
+        bmp.extend_from_slice(&[0; 32]);
+        bmp.extend_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
+        bmp.extend_from_slice(&[255, 0, 0, 255, 255, 255, 0, 0]);
+        let mut c = i32s(&[-113, -214, 3_415, 3_314]);
+        c.extend_from_slice(&[0; 32]);
+        c.extend_from_slice(&u32s(&[42]));
+        c.extend_from_slice(&[0; 20]);
+        // Crop outline: the lower-left quarter (4 points, move + 3 lines, closed).
+        c.extend_from_slice(&u32s(&[4]));
+        c.extend_from_slice(&i32s(&[0, 0, 3_303, 0, 3_303, 3_100, 0, 3_100]));
+        c.extend_from_slice(&[0x00, 0x40, 0x40, 0x48]);
+        let cropped = list(
+            b"obj ",
+            &chunk(b"loda", &loda(OBJ_BITMAP, &[(ARG_COORDS, c)])),
+        );
+        // A plain rectangle stored after the bitmap in the file.
+        let rc = i32s(&[2_540_000, 2_540_000]);
+        let rect = list(
+            b"obj ",
+            &chunk(b"loda", &loda(OBJ_RECT, &[(ARG_COORDS, rc)])),
+        );
+        let body = [
+            chunk(b"mcfg", &mcfg(13, 2_540_000, 2_540_000)),
+            chunk(b"bmp ", &bmp),
+            list(b"page", &list(b"layr", &[cropped, rect].concat())),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRD", &body), 13);
+        assert_eq!(rep.shapes, 2, "{:?}", rep.warnings);
+        // A picture kept in a rectangle a third of a millimetre wide (its
+        // object matrix scales it up) is cropped by 0.0113 on a side: far
+        // less than a fixed tolerance of 0.05, still a crop.
+        let shapes = &doc.pages[0].layers[0].shapes;
+        match &shapes[1].kind {
+            ShapeKind::ClipFrame { frame, .. } => {
+                let fb = frame.bounds();
+                assert!((fb.width() - 0.3303).abs() < 1e-6, "{fb:?}");
+                assert!((fb.height() - 0.31).abs() < 1e-6, "{fb:?}");
+            }
+            other => panic!("expected a ClipFrame, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_fill_transform_scales_and_turns_over_a_vector_pattern() {
+        use tracedraw_core::style::Pattern;
+        let tile = Size::new(10.0, 10.0);
+        let mut mark = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        mark.transform = Affine::IDENTITY;
+        let make = || {
+            Fill::Pattern(Pattern::Vector {
+                shapes: vec![mark.clone()],
+                tile,
+                placement: Default::default(),
+            })
+        };
+        // A fifth of the size, turned over: the tile is 2 mm and the
+        // drawing is flipped inside it.
+        let mut fill = make();
+        apply_vector_pattern_transform(&mut fill, [0.2, 0.0, 5.0, 0.0, -0.2, 7.0]);
+        let Fill::Pattern(Pattern::Vector { shapes, placement, .. }) = &fill else {
+            panic!("{fill:?}");
+        };
+        assert_eq!(placement.size, Some(Size::new(2.0, 2.0)));
+        assert_eq!(shapes[0].transform.as_coeffs()[3], -1.0);
+        assert_eq!(shapes[0].transform.as_coeffs()[5], 10.0);
+        // The identity leaves the pattern alone.
+        let mut same = make();
+        apply_vector_pattern_transform(&mut same, [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(same, make());
+        // A turn or slant is not read: the pattern stays as it was.
+        let mut turned = make();
+        apply_vector_pattern_transform(&mut turned, [0.2, 0.1, 0.0, -0.1, 0.2, 0.0]);
+        assert_eq!(turned, make());
     }
 
     #[test]
@@ -19086,6 +19342,113 @@ pub(crate) mod tests {
                 .iter()
                 .any(|w| w.contains("vector pattern")));
         }
+    }
+
+    /// A version 26 file's group whose pattern transparency is empty is
+    /// drawn as it is (from version 27 on it hides the group, #4306).
+    #[test]
+    fn version_26_group_with_an_empty_pattern_transparency_stays_opaque() {
+        let v = 26u16;
+        let record = |kind: u16, fill: u32, len: usize| {
+            let mut b = vec![5u8];
+            b.extend_from_slice(&u32s(&[2]));
+            b.resize(13, 0);
+            b.extend_from_slice(&i32s(&[-127_000, 127_000, 127_000, -127_000]));
+            b.resize(37, 0);
+            b.extend_from_slice(&u16s(&[kind]));
+            b.resize(69, 0);
+            b.extend_from_slice(&f64s(&[100.0]));
+            b.resize(81, 0);
+            b.extend_from_slice(&u32s(&[2]));
+            b.resize(105, 0);
+            b.extend_from_slice(&u32s(&[fill]));
+            b.resize(len, 0);
+            [u32s(&[0x514, 117]), b].concat()
+        };
+        let json = r#"{"transparency":{},"fill":{"type":"1","primaryColor":"RGB255,USER,102,97,143,100,00000000-0000-0000-0000-000000000000"}}"#;
+        let style = [u32s(&[1, json.len() as u32]), json.as_bytes().to_vec()].concat();
+        let square = list(
+            b"obj ",
+            &chunk(
+                b"loda",
+                &loda(
+                    OBJ_RECT,
+                    &[
+                        (ARG_STYLE_STRING, style),
+                        (ARG_COORDS, f64s(&[254_000.0, 254_000.0, 1.0, 1.0])),
+                    ],
+                ),
+            ),
+        );
+        let solid = {
+            let mut props = vec![0x01u8];
+            props.extend_from_slice(&12u32.to_le_bytes());
+            props.extend_from_slice(&color_bgr(10, 20, 30));
+            props.push(0x00);
+            let mut body = u32s(&[1300, props.len() as u32]);
+            body.extend_from_slice(&props);
+            let mut fild = u32s(&[6, 1300, (body.len() + 2) as u32]);
+            fild.extend_from_slice(&u16s(&[1]));
+            fild.extend_from_slice(&body);
+            fild
+        };
+        let read = |op: Option<Vec<u8>>| {
+            let mut args = vec![
+                (12000, u32s(&[0])),
+                (ARG_STYLE_STRING, [u32s(&[1, 2]), b"{}".to_vec()].concat()),
+                (100, u32s(&[8])),
+            ];
+            if let Some(op) = op {
+                args.insert(1, (ARG_OPACITY, op));
+            }
+            let grp = list(
+                b"grp ",
+                &[
+                    list(b"lgob", &chunk(b"loda", &loda(0, &args))),
+                    square.clone(),
+                ]
+                .concat(),
+            );
+            let pattern = vector_pattern_fild_v27(
+                5,
+                (254_000, 254_000),
+                [-200_000, 200_000, 200_000, -200_000],
+                19,
+            );
+            // A pattern whose drawing holds nothing, as in #4306.
+            let empty_vpat = {
+                use crate::cmx::tests as cmx;
+                let drawing = cmx::file(&[cmx::page(&[
+                    cmx::begin_page(1_000_000, 1_000_000),
+                    cmx::begin_layer("L", None),
+                    cmx::instr(12, &[]),
+                    cmx::instr(10, &[]),
+                ])]);
+                [u32s(&[20]), drawing].concat()
+            };
+            let empty_pattern = vector_pattern_fild_v27(
+                7,
+                (254_000, 254_000),
+                [-200_000, 200_000, 200_000, -200_000],
+                20,
+            );
+            let body = [
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                chunk(b"vpat", &vpat_with_a_rectangle(19)),
+                chunk(b"vpat", &empty_vpat),
+                chunk(b"fild", &pattern),
+                chunk(b"fild", &empty_pattern),
+                chunk(b"fild", &solid),
+                list(b"page", &list(b"layr", &grp)),
+            ]
+            .concat();
+            let (doc, rep) = parse(&riff(b"CDRU", &body), v);
+            (first_shape(&doc).clone(), rep)
+        };
+        let (s, rep) = read(Some(record(10, 7, 117)));
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        assert!(!matches!(s.kind, ShapeKind::Group { .. }), "{:?}", s.kind);
+        assert!(s.effects.is_empty() && s.opacity == 1.0, "{:?}", s.effects);
     }
 
     /// A group's vector pattern transparency (a version 27 file): the
