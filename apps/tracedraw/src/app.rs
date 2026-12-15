@@ -12614,16 +12614,12 @@ impl App {
         }
     }
 
-    /// File > Export (Ctrl+E, the toolbar button). On the desktop the
-    /// Save dialog comes first (folder, name and format, every format
-    /// offered, the last one used first), then the Export dialog with the
-    /// options of the format chosen; OK writes the file, Cancel nothing.
-    /// With "Do not show this dialog again" (Options > Global > File
-    /// Formats) the file is written right after the Save dialog with the
-    /// last options. In the browser and on Android the options come first
-    /// and OK asks for the file (see `EXPORT_FILE_FIRST`). The choices
-    /// start with those of the last export of this session, else those
-    /// of Options > Global > File Formats (#617).
+    /// File > Export (Ctrl+E, the toolbar button). Choose the format
+    /// before the Save dialog asks for the file. With "Do not show this
+    /// dialog again" (Options > Global > File Formats), the Save dialog
+    /// uses the last options. The choices start with those of the last
+    /// export of this session, else those of Options > Global > File
+    /// Formats (#617).
     pub fn export(&mut self) {
         self.export_asking(false);
     }
@@ -12636,14 +12632,10 @@ impl App {
     }
 
     fn export_asking(&mut self, show_options: bool) {
-        use crate::ui::dialogs::{
-            choose_export_file, export_with_file_dialog, Dialog, EXPORT_FILE_FIRST,
-        };
+        use crate::ui::dialogs::{export_in_chosen_format, export_with_file_dialog, Dialog};
         // One export at a time: Ctrl+E again while its file dialog or its
         // options are open opened another, and another (#5539).
-        if matches!(self.dialog, Dialog::Export(_))
-            || (EXPORT_FILE_FIRST && crate::files::native_dialog_open())
-        {
+        if matches!(self.dialog, Dialog::Export(_)) || crate::files::native_dialog_open() {
             return;
         }
         let mut st = self
@@ -12651,7 +12643,6 @@ impl App {
             .clone()
             .unwrap_or_else(|| self.settings.formats.state());
         st.remember = true;
-        st.target = None;
         st.dont_show = self.settings.formats.skip_export_dialog;
         // Selected only from the start, when the options say so and
         // something is selected (#3208).
@@ -12666,13 +12657,13 @@ impl App {
         if skip {
             st.set_selection_only(!self.selection.is_empty());
         }
-        if EXPORT_FILE_FIRST {
-            choose_export_file(self, st, skip);
-        } else if skip {
+        if !skip {
+            self.dialog = Dialog::Export(st);
+        } else if crate::files::WEB || crate::files::ANDROID {
             export_with_file_dialog(self, &st, true, None);
             self.keep_export_choices(&st);
         } else {
-            self.dialog = Dialog::Export(st);
+            export_in_chosen_format(self, &st, true);
         }
     }
 
@@ -12692,8 +12683,7 @@ impl App {
         kept.tags.clear();
         kept.selection_only = false;
         kept.preset_name = None;
-        // The file belongs to this export; the check box to the settings.
-        kept.target = None;
+        // The check box belongs to the settings.
         kept.dont_show = false;
         // The PDF compression (Compress pictures, Target file size and
         // their page size) is for one file: each export starts with it
@@ -13950,10 +13940,10 @@ impl App {
     /// in the folder a PDF was last written to, as File > Export does
     /// (#4237): the name, then the PDF's settings, which are kept from
     /// the last time, and OK writes it. In the browser and on Android the
-    /// settings come first (see `EXPORT_FILE_FIRST`).
+    /// settings come first.
     pub fn publish_pdf(&mut self) {
         let st = crate::ui::publish_pdf::PublishState::new(self);
-        if !crate::ui::dialogs::EXPORT_FILE_FIRST {
+        if crate::files::WEB || crate::files::ANDROID {
             self.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(st));
             return;
         }
@@ -15719,9 +15709,6 @@ mod tests {
         if let crate::ui::dialogs::Dialog::Export(st) = &app.dialog {
             assert!(!st.selection_only, "nothing selected");
         }
-        // Its Save dialog answered (cancelled): one export at a time
-        // (#5539).
-        crate::files::test_save::finish(&mut app);
         app.dialog = crate::ui::dialogs::Dialog::None;
         let id = app
             .new_shape(ShapeKind::Rect {
@@ -15731,22 +15718,16 @@ mod tests {
             })
             .expect("rect");
         app.select(vec![id]);
-        let _ = crate::files::test_save::asked();
         app.export_with_options();
-        if let crate::ui::dialogs::Dialog::Export(st) = &app.dialog {
-            assert!(st.selection_only);
-        } else {
-            // The Save dialog comes first on the desktop; its answer opens
-            // the options, which start with Selected only.
-            let asked = crate::files::test_save::asked();
-            assert_eq!(asked.len(), 1);
-            assert_eq!(asked[0].file_name(), Some("Saved as.svg"));
-        }
+        let crate::ui::dialogs::Dialog::Export(st) = &app.dialog else {
+            panic!("expected export options");
+        };
+        assert!(st.selection_only);
     }
 
     #[test]
     fn export_selection_default_replaces_the_previous_all_objects_scope() {
-        use crate::ui::dialogs::{Dialog, ExportState, EXPORT_FILE_FIRST};
+        use crate::ui::dialogs::{Dialog, ExportState};
 
         let mut app = App::headless();
         app.settings.formats.remember_last = false;
@@ -15766,11 +15747,7 @@ mod tests {
             })
             .expect("rect");
         app.select(vec![id]);
-        if EXPORT_FILE_FIRST {
-            crate::files::test_save::answer(Some(PathBuf::from("selection.png")));
-        }
         app.export_with_options();
-        crate::files::test_save::finish(&mut app);
         let Dialog::Export(st) = &app.dialog else {
             panic!("expected export options");
         };

@@ -496,6 +496,8 @@ pub struct PublishState {
     pub prefs: PublishPrefs,
     /// The file written by OK.
     pub file: PathBuf,
+    /// From Export, the native Save dialog confirms the destination on OK.
+    pub(super) choose_destination: bool,
     pub pages: Pages,
     /// The Pages field: "1-3, 5".
     pub range: String,
@@ -591,6 +593,7 @@ impl PublishState {
             tab: Tab::General,
             prefs: app.settings.publish_pdf.clone(),
             file,
+            choose_destination: false,
             // The range chosen last when it was Selected objects, while
             // there is a selection to export (#4141).
             pages: if app.settings.publish_pdf.range_selection && !app.selection.is_empty() {
@@ -1181,6 +1184,24 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PublishState, close: &mut b
         if !ok {
             return;
         }
+        if st.choose_destination {
+            let st = st.clone();
+            let dialog = pdf_save_dialog(&st.file);
+            super::dialogs::save_in_export_format(
+                app,
+                dialog,
+                vec!["pdf".into()],
+                move |app, path| {
+                    app.settings.publish_pdf = st.prefs_to_keep();
+                    app.settings.last_dir = app.settings.last_export_dir.clone();
+                    app.status = match publish(app, &st, &path) {
+                        Ok(msg) => msg,
+                        Err(e) => trf("status.export_failed", &[("e", &e)]),
+                    };
+                },
+            );
+            return;
+        }
         app.settings.publish_pdf = st.prefs_to_keep();
         // On Android the system's picker asks where the PDF goes, with
         // the file name of the form; it answers on a later frame.
@@ -1256,7 +1277,7 @@ fn general(app: &App, ui: &mut Ui, st: &mut PublishState) {
     row(ui, &tr("publish.file_name"), |ui| {
         // On Android the system's picker asks where the file goes when OK
         // is pressed, so there is nothing to browse first.
-        let browse = !crate::files::WEB && !crate::files::ANDROID;
+        let browse = !crate::files::WEB && !crate::files::ANDROID && !st.choose_destination;
         if browse {
             // The name and folder can be typed, and the box keeps room
             // for Browse whatever the path's length, which a long folder

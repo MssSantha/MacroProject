@@ -157,11 +157,6 @@ pub struct ExportState {
     /// everything that shows in it, cut to it: a slice of the Export
     /// docker.
     pub area: Option<tracedraw_core::geometry::Rect>,
-    /// The file chosen in the Save dialog before the options were shown
-    /// (File > Export on the desktop): OK writes it, its extension
-    /// following the format chosen. `None`: OK asks where to save (the
-    /// presets for the web and office, the browser, Android).
-    pub target: Option<std::path::PathBuf>,
     /// "Do not show this dialog again" as ticked in the dialog: it
     /// becomes Options > Global > File Formats' setting on OK only, so
     /// Cancel leaves the setting as it was.
@@ -233,7 +228,6 @@ impl Default for ExportState {
             scale: 1.0,
             color_mode: 0,
             area: None,
-            target: None,
             dont_show: false,
             plt_scale: 1.0,
             plt_centre: false,
@@ -5913,13 +5907,6 @@ fn export_preview_box(app: &App, ui: &mut Ui, st: &ExportState, size: egui::Vec2
     }
 }
 
-/// File > Export asks for the file before the options (the folder, the
-/// name and the format, from the extension), as on every desktop; in a
-/// browser, which has no Save dialog (the file is downloaded under the
-/// name given), and on Android, whose picker makes the document as soon
-/// as it is chosen, the options come first and OK asks for the file.
-pub const EXPORT_FILE_FIRST: bool = !crate::files::WEB && !crate::files::ANDROID;
-
 /// The extensions a file of the export format `ext` takes, the usual one
 /// first: "jpg" and "jpeg" for JPEG, "tif" and "tiff" for TIFF, "html"
 /// and "htm" for HTML.
@@ -5950,14 +5937,18 @@ pub fn export_format_of(path: &std::path::Path) -> Option<usize> {
 fn export_save_dialog(app: &App, st: &ExportState, stem: Option<&str>) -> crate::files::Dialog {
     let (name, ext) = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)];
     let stem = stem.map_or_else(|| app.export_stem(), str::to_owned);
-    let mut dialog = crate::files::Dialog::new()
-        .set_title(crate::files::Dialog::command_title("menu.file.export"))
-        .add_filter(name, &export_extensions(ext));
+    let mut dialog = export_destination_dialog(app).add_filter(name, &export_extensions(ext));
     for (other, e) in EXPORT_FORMATS.iter() {
         if *e != ext {
             dialog = dialog.add_filter(*other, &export_extensions(e));
         }
     }
+    dialog.set_file_name(format!("{stem}.{ext}"))
+}
+
+fn export_destination_dialog(app: &App) -> crate::files::Dialog {
+    let mut dialog = crate::files::Dialog::new()
+        .set_title(crate::files::Dialog::command_title("menu.file.export"));
     let folder = app
         .settings
         .last_export_dir
@@ -5973,7 +5964,7 @@ fn export_save_dialog(app: &App, st: &ExportState, stem: Option<&str>) -> crate:
     if let Some(dir) = folder {
         dialog = dialog.set_directory(dir);
     }
-    dialog.set_file_name(format!("{stem}.{ext}"))
+    dialog
 }
 
 /// The file `path` chosen in an export's Save dialog: its folder is the
@@ -5986,9 +5977,7 @@ pub fn export_chosen_file(
     st: &mut ExportState,
     path: std::path::PathBuf,
 ) -> std::path::PathBuf {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        app.settings.last_export_dir = Some(dir.to_path_buf());
-    }
+    remember_export_directory(app, &path);
     match export_format_of(&path) {
         Some(i) => {
             if i != st.format || st.script.is_some() {
@@ -6010,6 +5999,72 @@ pub fn export_chosen_file(
             }
         }
     }
+}
+
+fn remember_export_directory(app: &mut App, path: &std::path::Path) {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        app.settings.last_export_dir = Some(dir.to_path_buf());
+    }
+}
+
+/// Ask for a destination for the format already chosen in the options.
+/// If the name needs correcting, let the picker confirm the corrected
+/// path, since its overwrite prompt applied to a different file.
+pub(super) fn save_in_export_format(
+    app: &mut App,
+    dialog: crate::files::Dialog,
+    extensions: Vec<String>,
+    then: impl FnOnce(&mut App, std::path::PathBuf) + 'static,
+) {
+    dialog.clone().save_file(app, move |app, path| {
+        let typed = path.extension().and_then(|ext| ext.to_str());
+        if let Some(ext) = extensions.first().filter(|_| {
+            !typed.is_some_and(|typed| extensions.iter().any(|ext| ext.eq_ignore_ascii_case(typed)))
+        }) {
+            let corrected = if path.extension().is_some_and(|ext| !ext.is_empty())
+                && export_format_of(&path).is_none()
+            {
+                path.with_added_extension(ext)
+            } else {
+                path.with_extension(ext)
+            };
+            let Some(name) = corrected.file_name() else {
+                return;
+            };
+            let name = name.to_string_lossy();
+            let mut retry = dialog
+                .set_title(trf("dialog.export_file_title", &[("name", &name)]))
+                .set_file_name(name.into_owned());
+            if let Some(dir) = corrected.parent() {
+                retry = retry.set_directory(dir);
+            }
+            save_in_export_format(app, retry, extensions, then);
+        } else {
+            remember_export_directory(app, &path);
+            then(app, path);
+        }
+    });
+}
+
+/// On the desktop, save using the format chosen in the options, or the
+/// last one used when the options are skipped.
+pub fn export_in_chosen_format(app: &mut App, st: &ExportState, last_options: bool) {
+    let (label, ext) = EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)];
+    let extensions = export_extensions(ext);
+    let dialog = export_destination_dialog(app)
+        .add_filter(label, &extensions)
+        .set_file_name(format!("{}.{ext}", app.export_stem()));
+    let st = st.clone();
+    save_in_export_format(
+        app,
+        dialog,
+        extensions.into_iter().map(str::to_owned).collect(),
+        move |app, path| {
+            keep_skip_export_dialog(app, &st);
+            write_export(app, &path, &st, last_options);
+            app.keep_export_choices(&st);
+        },
+    );
 }
 
 /// Write the export of `st` to `path` and say so on the status line.
@@ -6078,57 +6133,6 @@ pub fn export_with_file_dialog(
         let path = export_chosen_file(app, &mut st, path);
         write_export(app, &path, &st, last_options);
     });
-}
-
-/// File > Export on the desktop: the Save dialog with every format, then
-/// the Export dialog with the options of the format chosen and the file
-/// in its title; OK writes it, Cancel writes nothing. With `skip` ("Do not
-/// show this dialog again" on, Shift not held) the file is written right
-/// after the Save dialog with the last options instead.
-pub fn choose_export_file(app: &mut App, st: ExportState, skip: bool) {
-    export_save_dialog(app, &st, None).save_file(app, move |app, path| {
-        let mut st = st;
-        let path = export_chosen_file(app, &mut st, path);
-        if skip {
-            write_export(app, &path, &st, true);
-            app.keep_export_choices(&st);
-        } else {
-            st.target = Some(path);
-            st.dont_show = app.settings.formats.skip_export_dialog;
-            app.dialog = Dialog::Export(st);
-        }
-    });
-}
-
-/// The file chosen before the options takes the extension of the format
-/// chosen in them (a script filter's first one): "Graphic1.svg" becomes
-/// "Graphic1.png" when PNG is chosen. An extension the format already
-/// takes ("photo.jpeg" for JPEG) stays.
-pub fn sync_export_target(app: &App, st: &mut ExportState) {
-    let Some(path) = st.target.as_mut() else {
-        return;
-    };
-    let wanted: Vec<String> = match &st.script {
-        Some(name) => app
-            .settings
-            .script_filters
-            .iter()
-            .find(|f| &f.name == name && f.export)
-            .map(|f| f.extensions.clone())
-            .unwrap_or_default(),
-        None => export_extensions(EXPORT_FORMATS[st.format.min(EXPORT_FORMATS.len() - 1)].1)
-            .into_iter()
-            .map(str::to_string)
-            .collect(),
-    };
-    let Some(first) = wanted.first() else {
-        return;
-    };
-    let has = path.extension().and_then(|e| e.to_str());
-    if has.is_some_and(|h| wanted.iter().any(|w| w.eq_ignore_ascii_case(h))) {
-        return;
-    }
-    path.set_extension(first);
 }
 
 /// The Export dialog's presets (#547): a list of every saved one, each
@@ -6326,25 +6330,15 @@ pub(crate) fn preset_label(p: &crate::prefs::ExportPreset) -> String {
     }
 }
 
-/// The Export dialog's title: the file chosen before it ("Export
-/// Graphic1.png"), else Export, or Export for Web for that preset.
-pub fn export_dialog_title(st: &ExportState) -> String {
+fn export_dialog_title(st: &ExportState) -> String {
     if st.web {
-        return tr("menu.file.export_for_web");
-    }
-    match st.target.as_ref().and_then(|p| p.file_name()) {
-        Some(name) => trf(
-            "dialog.export_file_title",
-            &[("name", &name.to_string_lossy())],
-        ),
-        None => tr("dialog.export"),
+        tr("menu.file.export_for_web")
+    } else {
+        tr("dialog.export")
     }
 }
 
 fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut bool) {
-    // The file chosen follows the format chosen in the dialog.
-    sync_export_target(app, st);
-    // Named apart from its title, which follows the file chosen.
     let win = window(ctx, export_dialog_title(st)).id_salt("export_dialog");
     win.show(ctx, |ui| {
         ui.horizontal_top(|ui| {
@@ -7006,14 +7000,11 @@ fn pdf_compression_rows(ui: &mut Ui, st: &mut ExportState) {
 }
 
 /// The Export dialog's PDF Settings button (#2197): the PDF Settings
-/// dialog in its place, writing to the file the Export dialog chose and
-/// keeping its text as curves, standard and bleed.
+/// dialog in its place, keeping its text as curves, standard and bleed.
 pub fn open_pdf_settings(app: &mut App, st: &ExportState) {
     app.publish_pdf_dialog();
     if let Dialog::PublishPdf(p) = &mut app.dialog {
-        if let Some(t) = &st.target {
-            p.file = t.with_extension("pdf");
-        }
+        p.choose_destination = !crate::files::WEB && !crate::files::ANDROID;
         p.prefs.text_as_curves = st.text_as_curves;
         p.bleed_mm = st.bleed_mm.max(0.0);
         if st.pdf_compress {
@@ -7032,13 +7023,18 @@ pub fn open_pdf_settings(app: &mut App, st: &ExportState) {
     }
 }
 
-/// OK in the Export dialog: "Do not show this dialog again" becomes the
-/// preference (File > Export only), then the file chosen before the
-/// dialog is written, or, without one, the Save dialog asks for it.
-pub fn export_dialog_ok(app: &mut App, st: &ExportState) {
+fn keep_skip_export_dialog(app: &mut App, st: &ExportState) {
     if st.remember && app.settings.formats.skip_export_dialog != st.dont_show {
         app.settings.formats.skip_export_dialog = st.dont_show;
         app.settings.save();
+    }
+}
+
+/// OK in the Export dialog: ask where to write the chosen format.
+pub fn export_dialog_ok(app: &mut App, st: &ExportState) {
+    let desktop = !crate::files::WEB && !crate::files::ANDROID;
+    if !desktop {
+        keep_skip_export_dialog(app, st);
     }
     let filter = st.script.as_ref().and_then(|n| {
         app.settings
@@ -7055,25 +7051,29 @@ pub fn export_dialog_ok(app: &mut App, st: &ExportState) {
             Ok(msg) => app.status = msg,
             Err(e) => app.status = format!("{}: {e}", tr("dialog.export_failed")),
         };
-        if let Some(path) = st.target.clone() {
-            write(app, path, st);
-            return;
-        }
         let stem = app.export_stem();
         let ext = exts.first().cloned().unwrap_or_default();
         let patterns: Vec<&str> = exts.iter().map(String::as_str).collect();
         let st2 = st.clone();
-        crate::files::Dialog::new()
+        let dialog = export_destination_dialog(app)
             .add_filter(label, &patterns)
-            .set_file_name(format!("{stem}.{ext}"))
-            .save_file(app, move |app, path| write(app, path, &st2));
+            .set_file_name(format!("{stem}.{ext}"));
+        if desktop {
+            save_in_export_format(app, dialog, exts, move |app, path| {
+                keep_skip_export_dialog(app, &st2);
+                write(app, path, &st2);
+            });
+        } else {
+            dialog.save_file(app, move |app, path| write(app, path, &st2));
+        }
         return;
     }
-    match st.target.clone() {
-        Some(path) => write_export(app, &path, st, false),
-        None => export_with_file_dialog(app, st, false, None),
+    if desktop {
+        export_in_chosen_format(app, st, false);
+    } else {
+        export_with_file_dialog(app, st, false, None);
+        app.keep_export_choices(st);
     }
-    app.keep_export_choices(st);
 }
 
 /// Export: the pages to export (the current page, every page or a list
@@ -12136,14 +12136,12 @@ pub(crate) mod tests {
     }
 
     /// The Export dialog's PDF Settings button (#2197) opens the PDF
-    /// Settings dialog, with its picture, marks and password choices, for
-    /// the file the Export dialog chose and with its PDF choices.
+    /// Settings dialog with its PDF choices before a destination is chosen.
     #[test]
-    fn export_pdf_settings_opens_for_the_same_file() {
+    fn export_pdf_settings_keeps_options_and_asks_for_a_destination() {
         let mut app = App::headless();
         let st = ExportState {
             format: 1,
-            target: Some(std::path::PathBuf::from("out/card.pdf")),
             text_as_curves: true,
             pdf_standard: 3,
             bleed_mm: 3.0,
@@ -12153,10 +12151,25 @@ pub(crate) mod tests {
         let Dialog::PublishPdf(p) = &app.dialog else {
             panic!("{:?}", app.dialog);
         };
-        assert_eq!(p.file, std::path::PathBuf::from("out/card.pdf"));
+        assert_eq!(
+            p.choose_destination,
+            !crate::files::WEB && !crate::files::ANDROID
+        );
         assert!(p.prefs.text_as_curves);
         assert_eq!(p.prefs.standard, 3);
         assert_eq!(p.bleed_mm, 3.0);
+        if p.choose_destination {
+            let name = p.file.file_name().unwrap().to_string_lossy().into_owned();
+            crate::files::test_save::answer(None);
+            let ctx = crate::theme::ui_context();
+            frame(&ctx, &mut app, false);
+            frame(&ctx, &mut app, true);
+            crate::files::test_save::finish(&mut app);
+            let asked = crate::files::test_save::asked();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0].file_name(), Some(name.as_str()));
+            assert_eq!(asked[0].filters()[0].1, vec!["pdf".to_string()]);
+        }
     }
 
     /// SVG's Text choice reaches the writer and the presets (#2289).
@@ -12176,8 +12189,7 @@ pub(crate) mod tests {
     /// The file chosen in the Save dialog picks the export format by its
     /// extension, in any case and with the other spellings ("jpeg",
     /// "TIFF"); a name without an export format's extension gets the
-    /// format's; and a format chosen in the options afterwards changes
-    /// the extension, one the format takes staying as typed.
+    /// format's for callers that still accept several formats in the picker.
     #[test]
     fn the_exported_file_follows_the_format() {
         use std::path::{Path, PathBuf};
@@ -12206,32 +12218,6 @@ pub(crate) mod tests {
         let p = export_chosen_file(&mut app, &mut st, PathBuf::from("/x/Poster.v2"));
         assert_eq!(p, PathBuf::from("/x/Poster.v2.jpg"));
         assert_eq!(st.format, at("jpg"));
-        // The options' format decides the extension.
-        st.target = Some(PathBuf::from("/x/photo.jpeg"));
-        sync_export_target(&app, &mut st);
-        assert_eq!(st.target, Some(PathBuf::from("/x/photo.jpeg")), "kept");
-        st.format = at("png");
-        sync_export_target(&app, &mut st);
-        assert_eq!(st.target, Some(PathBuf::from("/x/photo.png")));
-        st.format = at("tif");
-        sync_export_target(&app, &mut st);
-        assert_eq!(st.target, Some(PathBuf::from("/x/photo.tif")));
-        assert!(export_dialog_title(&st).contains("photo.tif"));
-        // An installed script filter: its own extension.
-        app.settings
-            .script_filters
-            .push(crate::scripting::ScriptFilter {
-                name: "Plotter".into(),
-                extensions: vec!["hpgl".into()],
-                import: false,
-                export: true,
-                source: String::new(),
-            });
-        st.script = Some("Plotter".into());
-        sync_export_target(&app, &mut st);
-        assert_eq!(st.target, Some(PathBuf::from("/x/photo.hpgl")));
-        // No file chosen yet (the browser, Android, the presets): the
-        // dialog keeps its plain title.
         let plain = ExportState::default();
         assert_eq!(export_dialog_title(&plain), tr("dialog.export"));
         assert_eq!(

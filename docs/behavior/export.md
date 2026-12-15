@@ -20,39 +20,22 @@ excluded content is borrowed without copying; an already prepared drawing
 does not need a second copy. Native and CDR file conversions retain source
 state, rather than applying static-output exclusion.
 
-## Order: the file, then the options
+## Export options and destination
 
-On the desktop, File > Export > Export (the menu, Ctrl+E, the toolbar button)
-first shows the system's Save dialog (`dialogs::choose_export_file`):
+File > Export > Export (the menu, Ctrl+E, the toolbar button) opens the
+Export dialog first. Choose the format, a preset if needed, and the
+format's options. On the desktop, OK opens the system's Save dialog with
+only that format and its extensions (such as JPG and JPEG). It suggests
+the drawing's name and extension in the last export folder, the drawing's
+folder, or the last folder opened (#1817).
 
-- Every export format is offered, the format of the last export (else
-  of Options > Global > File Formats) first, each with its extensions
-  ("jpg" and "jpeg", "tif" and "tiff", "html" and "htm"); the name
-  offered is the drawing's (Graphic1 for a new one) with that format's
-  extension; the folder is the one exported to last, else the
-  drawing's, else the last one opened (#1817).
-- The extension of the name chosen picks the format, in any case, with
-  the choices that format was exported with last; a name without an
-  export format's extension ("Poster", "Poster.v2") keeps the format and
-  gets its extension added. The folder becomes the next export's.
-- Cancel there ends the export.
-- Then the Export dialog opens for that format, titled "Export
-  <file name>". Choosing another format (or a preset of another format,
-  or an installed script filter) changes the file's extension at once,
-  in the title too; an extension the format already takes ("photo.jpeg"
-  for JPEG) stays. OK writes the file with no second Save dialog;
-  Cancel, Esc or the close button write nothing
-  (`pick_drag_tests::export_asks_for_the_file_then_shows_the_options_of_its_format`,
-  `pick_drag_tests::cancelling_the_export_writes_nothing`,
-  `ui::dialogs::tests::the_exported_file_follows_the_format`).
+If the name needs a different extension, the Save dialog asks again with
+the corrected name, so an overwrite confirmation applies to the file
+actually being exported. Cancel in either dialog writes nothing. The
+confirmed folder and options are used for the next export.
 
-The browser build has no Save dialog (a file is a download named in the
-page), and Android's picker makes the document as soon as it is chosen:
-there the Export dialog comes first and OK asks for the file (a
-download in the browser), as before (`dialogs::EXPORT_FILE_FIRST`).
-File > Export > Export Presets > Web and Documents keep that order everywhere:
-their dialog shows the preset's own choices first, and OK asks for the
-file.
+The browser downloads the file under the suggested name. On Android the
+system picker asks where to save after the export options.
 
 ## Skipping the options
 
@@ -60,9 +43,9 @@ file.
 Export dialog of File > Export > Export (not of the Web and Documents presets),
 shows the setting of Options > Global > File Formats, "Export without
 showing the options (use the last ones)" (`skip_export_dialog`, off).
-The dialog's tick becomes the setting on OK only. On, File > Export > Export
-shows the Save dialog and writes the file right after it with the
-options of the last export; the status bar then says "Exported with
+On the desktop the dialog's tick becomes the setting after confirming
+the destination. With the setting on, File > Export > Export opens the
+Save dialog directly with the last format and writes with its options; the status bar then says "Exported with
 the last options (hold Shift while choosing Export to see them)", and
 a click on that note opens Options > Global > File Formats. Shift held
 while choosing File > Export > Export or clicking the toolbar button, File >
@@ -348,7 +331,7 @@ off until it is ticked again (#4617).
 - `export::tests::the_export_preview_shows_the_page_and_estimates_the_size`
 - `export::tests::export_writes_the_pages_chosen`, `export::tests::export_page_choices_pick_pages`, `export::tests::export_pdf_text_as_curves_holds_no_font`
 - `pick_drag_tests::the_export_dialog_starts_with_the_last_exports_choices`
-- `pick_drag_tests::export_asks_for_the_file_then_shows_the_options_of_its_format`, `pick_drag_tests::cancelling_the_export_writes_nothing`, `pick_drag_tests::with_the_options_set_not_to_show_export_writes_at_once`, `ui::dialogs::tests::the_exported_file_follows_the_format`, `settings::tests::older_preferences_show_the_export_options_again_once`
+- `pick_drag_tests::export_chooses_the_format_before_the_destination`, `pick_drag_tests::cancelling_the_export_writes_nothing`, `pick_drag_tests::with_the_options_set_not_to_show_export_writes_at_once`, `ui::dialogs::tests::the_exported_file_follows_the_format`, `settings::tests::older_preferences_show_the_export_options_again_once`
 - `export::tests::sizes_read_in_kilobytes_and_megabytes`
 - `ui::dialogs::tests::a_pixel_size_sets_the_resolution_that_gives_it`
 - `pick_drag_tests::the_export_dialog_lists_every_preset_and_a_format_change_unchooses`
@@ -421,13 +404,14 @@ and in presets:
 
 With PDF chosen, a PDF Settings... button under the PDF choices (#2197)
 closes the Export dialog and opens File > Export > Export as PDF's PDF Settings
-dialog (see `publish-to-pdf.md`) for the same file, carrying text as
+dialog (see `publish-to-pdf.md`), carrying text as
 curves, the standard, the output condition and the bleed: picture
 resolution and compression, all printers' marks (crop, bleed and
 registration marks, colour bars, densitometer scale and file
 information), passwords and permissions, fonts, bookmarks and
-document information are set there. Check:
-`ui::dialogs::tests::export_pdf_settings_opens_for_the_same_file`.
+document information are set there. On the desktop, OK asks where to
+save the PDF. Check:
+`ui::dialogs::tests::export_pdf_settings_keeps_options_and_asks_for_a_destination`.
 
 ## AI files
 

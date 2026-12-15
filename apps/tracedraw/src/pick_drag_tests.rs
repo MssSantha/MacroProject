@@ -15064,8 +15064,6 @@ fn the_export_dialog_starts_with_the_last_exports_choices() {
     let (ctx, mut app, _) = setup();
     let ctrl_e = |ctx: &egui::Context, app: &mut App| {
         app.dialog = Dialog::None;
-        // A name without an extension keeps the format the dialog starts at.
-        crate::files::test_save::answer(Some(std::env::temp_dir().join("td-ctrl-e")));
         frame(
             ctx,
             app,
@@ -15148,7 +15146,7 @@ fn ctrl_e_again_opens_no_second_export() {
     let (ctx, mut app, _) = setup();
     let dir = export_test_dir("once");
     test_save::asked();
-    test_save::answer(Some(dir.join("once.png")));
+    test_save::answer(Some(dir.join("once.svg")));
     let ctrl_e = |ctx: &egui::Context, app: &mut App| {
         frame(
             ctx,
@@ -15158,115 +15156,94 @@ fn ctrl_e_again_opens_no_second_export() {
         )
     };
     ctrl_e(&ctx, &mut app);
-    assert!(crate::files::native_dialog_open());
-    ctrl_e(&ctx, &mut app);
-    crate::files::test_save::finish(&mut app);
-    assert_eq!(test_save::asked().len(), 1, "one Save dialog");
-    assert!(matches!(app.dialog, Dialog::Export(_)));
-    // The options open: Ctrl+E asks for no file again.
     app.export();
-    crate::files::test_save::finish(&mut app);
-    assert!(test_save::asked().is_empty());
-    assert!(matches!(app.dialog, Dialog::Export(_)));
-}
-
-/// File > Export (Ctrl+E) asks for the file first, every format offered
-/// with the last one first, then shows the options of the format the
-/// name chose, titled with the file; choosing another format there
-/// changes the file's extension, and OK writes it (report on 0.42.1:
-/// Export went to the Save dialog and wrote the file with no options).
-#[test]
-fn export_asks_for_the_file_then_shows_the_options_of_its_format() {
-    use crate::files::test_save;
-    use crate::ui::dialogs::{export_dialog_title, Dialog, EXPORT_FORMATS};
-    let (ctx, mut app, _) = setup();
-    let dir = export_test_dir("order");
-    assert!(!app.settings.formats.skip_export_dialog);
-    test_save::asked();
-    test_save::answer(Some(dir.join("poster.png")));
-    frame(
-        &ctx,
-        &mut app,
-        vec![key(egui::Key::E, Modifiers::COMMAND)],
-        Modifiers::COMMAND,
-    );
-    crate::files::test_save::finish(&mut app);
-    // The Save dialog: every format, the one used last (SVG at first)
-    // first, the drawing's name with its extension.
-    let asked = test_save::asked();
-    assert_eq!(asked.len(), 1, "one Save dialog");
-    let filters = asked[0].filters();
-    assert_eq!(filters.len(), EXPORT_FORMATS.len());
-    assert_eq!(filters[0].1, vec!["svg".to_string()]);
-    assert!(filters
-        .iter()
-        .any(|(_, e)| e.contains(&"jpg".to_string()) && e.contains(&"jpeg".to_string())));
-    let named = format!("{}.svg", app.document_name());
-    assert_eq!(asked[0].file_name(), Some(named.as_str()));
-    assert_eq!(asked[0].title(), Some("Export"), "#3994");
-    // Then the options of PNG, the format the name chose, for that file.
-    let Dialog::Export(st) = &app.dialog else {
-        panic!("no options after the Save dialog: {:?}", app.dialog);
-    };
-    assert_eq!(EXPORT_FORMATS[st.format].1, "png");
-    assert_eq!(st.target.as_deref(), Some(dir.join("poster.png").as_path()));
-    assert!(export_dialog_title(st).contains("poster.png"));
-    assert_eq!(app.settings.last_export_dir.as_deref(), Some(dir.as_path()));
-    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
     assert!(
-        !dir.join("poster.png").exists(),
-        "nothing written before OK"
+        test_save::asked().is_empty(),
+        "no picker before confirming options"
     );
-    // PDF chosen in the dialog: the file becomes poster.pdf.
-    let Dialog::Export(st) = &mut app.dialog else {
-        panic!("the options closed");
-    };
-    let mut st2 = st.clone();
-    app.recall_export_format(&mut st2, 1);
-    app.dialog = Dialog::Export(st2);
+    assert!(matches!(app.dialog, Dialog::Export(_)));
     frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
-    let Dialog::Export(st) = &app.dialog else {
-        panic!("the options closed");
-    };
-    assert_eq!(st.target.as_deref(), Some(dir.join("poster.pdf").as_path()));
-    assert!(export_dialog_title(st).contains("poster.pdf"));
-    // OK (Enter) writes it, with no second Save dialog.
     frame(
         &ctx,
         &mut app,
         vec![key(egui::Key::Enter, Modifiers::NONE)],
         Modifiers::NONE,
     );
-    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
-    assert!(matches!(app.dialog, Dialog::None), "{:?}", app.dialog);
-    assert!(test_save::asked().is_empty(), "asked twice");
-    assert!(dir.join("poster.pdf").exists(), "{}", app.status);
-    assert!(!dir.join("poster.png").exists());
-    // The next export offers PDF first, in the folder exported to.
-    test_save::answer(None);
-    app.export();
-    crate::files::test_save::finish(&mut app);
-    let asked = test_save::asked();
-    assert_eq!(asked[0].filters()[0].1, vec!["pdf".to_string()]);
-    assert_eq!(asked[0].directory(), Some(dir.as_path()));
-    assert!(matches!(app.dialog, Dialog::None), "Save dialog cancelled");
-    // Exporting again shows the options again (#1817: after the export
-    // folder was remembered, a second export was written straight after
-    // the Save dialog, without the format's options or presets).
-    test_save::answer(Some(dir.join("again.webp")));
+    assert!(crate::files::native_dialog_open());
     app.export();
     crate::files::test_save::finish(&mut app);
     assert_eq!(test_save::asked().len(), 1, "one Save dialog");
-    let Dialog::Export(st) = &app.dialog else {
-        panic!("no options on the second export: {:?}", app.dialog);
-    };
-    assert_eq!(EXPORT_FORMATS[st.format].1, "webp");
-    assert_eq!(st.target.as_deref(), Some(dir.join("again.webp").as_path()));
-    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
-    assert!(
-        !dir.join("again.webp").exists(),
-        "nothing written before OK"
-    );
+    assert!(matches!(app.dialog, Dialog::None));
+    assert!(dir.join("once.svg").exists(), "{}", app.status);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_chooses_the_format_before_the_destination() {
+    use crate::files::test_save;
+    use crate::ui::dialogs::{Dialog, EXPORT_FORMATS};
+    let (ctx, mut app, _) = setup();
+    let dir = export_test_dir("format-first");
+    for (ext, other) in [("png", "svg"), ("svg", "png")] {
+        let target = dir.join(format!("poster.{ext}"));
+        let wrong = dir.join(format!("poster.{other}"));
+        std::fs::write(&target, b"old target").unwrap();
+        std::fs::write(&wrong, b"keep the other file").unwrap();
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::E, Modifiers::COMMAND)],
+            Modifiers::COMMAND,
+        );
+        assert!(test_save::asked().is_empty());
+        let Dialog::Export(st) = &mut app.dialog else {
+            panic!("export options must open first");
+        };
+        st.format = EXPORT_FORMATS.iter().position(|f| f.1 == ext).unwrap();
+
+        let choice = st.clone();
+        app.dialog = Dialog::None;
+        // A mismatched suffix needs a second picker. Cancel at that
+        // point must leave both files alone.
+        test_save::answer(Some(wrong.clone()));
+        test_save::answer(None);
+        crate::ui::dialogs::export_dialog_ok(&mut app, &choice);
+        test_save::finish(&mut app);
+        let asked = test_save::asked();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0].filters().len(), 1);
+        assert_eq!(asked[0].filters()[0].1, vec![ext.to_string()]);
+        assert_eq!(
+            asked[0].file_name(),
+            Some(format!("{}.{ext}", app.export_stem()).as_str())
+        );
+        assert_eq!(
+            asked[1].file_name(),
+            target.file_name().and_then(|n| n.to_str())
+        );
+        assert_eq!(asked[1].directory(), Some(dir.as_path()));
+        assert_eq!(std::fs::read(&target).unwrap(), b"old target");
+        assert_eq!(std::fs::read(&wrong).unwrap(), b"keep the other file");
+
+        test_save::answer(Some(target.clone()));
+        crate::ui::dialogs::export_dialog_ok(&mut app, &choice);
+        // Ctrl+E while the picker is open must not open the options again.
+        app.export();
+        test_save::finish(&mut app);
+        assert_eq!(test_save::asked().len(), 1);
+        assert!(matches!(app.dialog, Dialog::None));
+        let bytes = std::fs::read(&target).unwrap();
+        match ext {
+            "png" => assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n")),
+            _ => assert!(String::from_utf8_lossy(&bytes).contains("<svg")),
+        }
+        assert_eq!(std::fs::read(&wrong).unwrap(), b"keep the other file");
+        assert_eq!(
+            app.last_export.as_ref().map(|st| st.format),
+            Some(choice.format)
+        );
+        assert_eq!(app.settings.last_export_dir.as_deref(), Some(dir.as_path()));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -15280,12 +15257,6 @@ fn cancelling_the_export_writes_nothing() {
     use crate::ui::dialogs::Dialog;
     let (ctx, mut app, _) = setup();
     let dir = export_test_dir("cancel");
-    test_save::answer(None);
-    app.export();
-    crate::files::test_save::finish(&mut app);
-    assert_eq!(test_save::asked().len(), 1);
-    assert!(matches!(app.dialog, Dialog::None));
-    test_save::answer(Some(dir.join("a.svg")));
     app.export();
     crate::files::test_save::finish(&mut app);
     let Dialog::Export(st) = &mut app.dialog else {
@@ -15302,10 +15273,24 @@ fn cancelling_the_export_writes_nothing() {
     frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
     assert!(matches!(app.dialog, Dialog::None), "{:?}", app.dialog);
     assert!(!dir.join("a.svg").exists(), "Cancel wrote the file");
+    assert!(!app.settings.formats.skip_export_dialog);
+    assert!(test_save::asked().is_empty(), "Cancel opened a picker");
+    app.export();
+    let Dialog::Export(st) = &mut app.dialog else {
+        panic!("no options");
+    };
+    st.dont_show = true;
+    let st = st.clone();
+    app.dialog = Dialog::None;
+    test_save::answer(None);
+    crate::ui::dialogs::export_dialog_ok(&mut app, &st);
+    test_save::finish(&mut app);
+    assert_eq!(test_save::asked().len(), 1);
     assert!(
         !app.settings.formats.skip_export_dialog,
         "Cancel kept the tick"
     );
+    assert!(app.last_export.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -15331,9 +15316,10 @@ fn with_the_options_set_not_to_show_export_writes_at_once() {
     let st = st.clone();
     app.dialog = Dialog::None;
     crate::ui::dialogs::export_dialog_ok(&mut app, &st);
+    test_save::finish(&mut app);
     assert!(dir.join("first.svg").exists());
     assert!(app.settings.formats.skip_export_dialog, "kept on OK");
-    assert_eq!(test_save::asked().len(), 1, "OK asked for no file");
+    assert_eq!(test_save::asked().len(), 1, "one Save dialog in the export");
     // Export again: the Save dialog, then the file at once.
     test_save::answer(Some(dir.join("second.svg")));
     frame(
@@ -15370,9 +15356,9 @@ fn with_the_options_set_not_to_show_export_writes_at_once() {
     let st = st.clone();
     app.dialog = Dialog::None;
     crate::ui::dialogs::export_dialog_ok(&mut app, &st);
+    test_save::finish(&mut app);
     assert!(dir.join("third.svg").exists());
     assert!(!app.settings.formats.skip_export_dialog);
-    test_save::answer(Some(dir.join("fourth.svg")));
     app.export();
     crate::files::test_save::finish(&mut app);
     assert!(matches!(app.dialog, Dialog::Export(_)));
@@ -15495,7 +15481,6 @@ fn the_export_dialog_asks_before_deleting_a_preset() {
         ..ExportState::default()
     };
     assert!(app.settings.formats.save_preset("FB-WEB", &png));
-    crate::files::test_save::answer(Some(std::env::temp_dir().join("td-presets")));
     app.export();
     crate::files::test_save::finish(&mut app);
     let Dialog::Export(st) = &mut app.dialog else {
@@ -15569,7 +15554,6 @@ fn the_export_dialog_lists_every_preset_and_a_format_change_unchooses() {
             .collect::<Vec<_>>()
     };
     let all = vec!["Web PNG (PNG)", "Print JPG (JPEG)", "Big PNG (PNG)"];
-    crate::files::test_save::answer(Some(std::env::temp_dir().join("td-presets")));
     app.export();
     crate::files::test_save::finish(&mut app);
     // The dialog opens at SVG, which has no preset of its own: the list
