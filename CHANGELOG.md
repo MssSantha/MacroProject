@@ -18,6 +18,7 @@ full, row-by-row status.
 - Fix: DXF export with exact curves (splines) writes straight lines and outlines made only of straight lines as polylines of their nodes; a cutter read a straight line written as a spline as a fraction of itself (#6451).
 - Fix: Missing Fonts opened again for another drawing with the same missing family shows the font chosen for the session, and OK as it is keeps it; it went back to the automatic font while the list still showed the chosen one (#6441).
 - Fix: Options > Text > Spelling, underline in every text: the underlines follow the words at once when a font chosen for a missing family lays them out anew; they stayed at the old places until the text was edited (#6442).
+- Fix: EPS files whose prolog opens its own dictionaries (as files with spot colours, font set-ups and metadata often do) open with all their artwork; after the first spot colour only a few background shapes came in (#6440).
 - Fix: Scripts: ShapeRange.ReplaceText on a range holding a group replaces in the texts inside it; they were skipped (#6439).
 - Fix: .cdr: a vector pattern fill takes the scale, turn and flip its object gives its tiles; the tiles of a version 13 label opened three to eight times too large (#6437).
 
