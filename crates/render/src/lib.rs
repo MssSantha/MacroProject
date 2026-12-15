@@ -3225,7 +3225,23 @@ impl Renderer<'_> {
             return;
         }
         // Characters with their own fill or outline: one text a look.
-        if let Some(parts) = shape.text_parts() {
+        // The drop shadow is the whole text's, cast once beneath the
+        // parts: the first part kept it, so only its characters cast one
+        // (#6408).
+        if let Some(mut parts) = shape.text_parts() {
+            if let Some(sh) = shape.shadow.as_ref() {
+                if !self.flags.wireframe
+                    && sh.opacity > 0.0
+                    && shape.visible
+                    && shape.opacity > 0.0
+                {
+                    let page_path = (parent * shape.transform) * shape.local_path();
+                    self.draw_object_shadow(sh, shape, parent, &page_path);
+                }
+                for p in &mut parts {
+                    p.shadow = None;
+                }
+            }
             for p in &parts {
                 self.draw_shape(p, parent);
             }
@@ -11938,6 +11954,61 @@ mod tests {
         assert_eq!(px(&pm, 44, 86), (0, 0, 0));
         // Between the letters nothing is drawn.
         assert_eq!(pm.pixel(19, 86).unwrap().alpha(), 0);
+    }
+
+    /// #6408: a text whose words have colours of their own casts its
+    /// drop shadow from all of its characters; only the first colour's
+    /// characters cast one.
+    #[test]
+    fn a_text_in_several_colours_casts_one_whole_shadow() {
+        tracedraw_core::document::text_outline::set(square_letters);
+        let mut a = tracedraw_core::TextSpan::new("a", "Any", 12.0);
+        a.fill = Some(Fill::Solid(Color::rgb8(255, 0, 0)));
+        let mut b = tracedraw_core::TextSpan::new("bcd", "Any", 12.0);
+        b.fill = Some(Fill::Solid(Color::rgb8(0, 0, 255)));
+        let mut t = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Text {
+                spans: vec![a, b],
+                origin: tracedraw_core::Point::ZERO,
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        t.transform = Affine::translate((10.0, 10.0));
+        t.fill = Fill::Solid(Color::BLACK);
+        t.stroke = None;
+        // Cast 40 mm up, clear of the letters, unblurred.
+        t.shadow = Some(tracedraw_core::Shadow {
+            opacity: 1.0,
+            blur: 0.0,
+            offset: tracedraw_core::geometry::Vec2::new(3.0, 40.0),
+            merge: tracedraw_core::live::MergeMode::Normal,
+            ..Default::default()
+        });
+        let (doc, page) = doc_with(vec![t]);
+        let opts = RenderOptions {
+            width: 100,
+            height: 100,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 100.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        let pm = render_page(&doc, page, &opts).unwrap();
+        // The letters at x 10, 20, 30, 40 mm (y 86 on screen); their
+        // shadows 3 mm right and 40 mm up, at y 46.
+        assert_eq!(px(&pm, 14, 86), (255, 0, 0));
+        assert_eq!(px(&pm, 44, 86), (0, 0, 255));
+        for x in [17, 27, 37, 47] {
+            assert!(pm.pixel(x, 46).unwrap().alpha() > 200, "a shadow under the letter at {x}");
+        }
+        assert_eq!(pm.pixel(22, 46).unwrap().alpha(), 0, "none between the letters");
     }
 
     /// A further fill paints over the fill, a further outline over the
