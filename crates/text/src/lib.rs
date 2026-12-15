@@ -4264,6 +4264,18 @@ impl FontSystem {
     /// in (see [`target_weight`]), for the family without it or a
     /// stand-in.
     fn face_and_weight(&self, family: &str, bold: bool, italic: bool) -> Option<(fontdb::ID, u16)> {
+        self.face_and_weight_from(family, bold, italic, true)
+    }
+
+    /// [`Self::face_and_weight`], the stand-in chosen for the session
+    /// (#936) taken first or (`chosen` false) left out.
+    fn face_and_weight_from(
+        &self,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        chosen: bool,
+    ) -> Option<(fontdb::ID, u16)> {
         self.ask_for(family);
         let db = self.db();
         if let Some(found) = self.own_face(&db, family, bold, italic) {
@@ -4278,7 +4290,7 @@ impl FontSystem {
         let weight = fontdb::Weight(target);
         let base = split_weight(family).map(|(b, _)| b);
         // The stand-in the user chose comes first (#936).
-        let chosen = self.chosen_substitute(family);
+        let chosen = chosen.then(|| self.chosen_substitute(family)).flatten();
         let mut fams: Vec<fontdb::Family> = chosen
             .as_deref()
             .map(fontdb::Family::Name)
@@ -4442,6 +4454,18 @@ impl FontSystem {
             return None;
         }
         let id = self.face_for(family, false, false)?;
+        let db = self.db();
+        let face = db.face(id)?;
+        face.families.first().map(|(name, _)| name.clone())
+    }
+
+    /// The family [`Self::substitute`] gives without the stand-in chosen
+    /// for the session: what draws `family` when none is chosen (#6441).
+    pub fn automatic_substitute(&self, family: &str) -> Option<String> {
+        if self.has_family(family) {
+            return None;
+        }
+        let (id, _) = self.face_and_weight_from(family, false, false, false)?;
         let db = self.db();
         let face = db.face(id)?;
         face.families.first().map(|(name, _)| name.clone())
@@ -14441,6 +14465,8 @@ mod tests {
         assert!(f.generation() > before, "views redraw");
         assert_eq!(f.chosen_substitute("Gone Grotesk").as_deref(), Some(other));
         assert_eq!(f.substitute("Gone Grotesk").as_deref(), Some(other));
+        // The automatic one is still known (#6441).
+        assert_eq!(f.automatic_substitute("Gone Grotesk").as_deref(), Some(auto.as_str()));
         // Bold text of the family too, and other families are not touched.
         assert!(f.face_for("Gone Grotesk", true, false).is_some());
         assert_eq!(f.substitute("Other Gone").as_deref(), Some(auto.as_str()));
