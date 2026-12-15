@@ -11,6 +11,7 @@ full, row-by-row status.
 - Hungarian interface language, from the file a contributor prepared (#6098).
 - Window > Workspace > Essential: the fewest things on screen (no standard bar, panels or rulers) with the short menus and toolbox of the Simple interface while it is chosen; the other workspaces are unchanged.
 - Fix: dialogs move only when dragged by their title bar: a drag that started on a button, a field's label or the empty part of a dialog moved the whole dialog (#6473).
+- Fix: Shape tool, corner rings of curves: corners chosen on two or more curves (a click on one ring, Ctrl+click on the others) round together when one of their rings is dragged, each by the same radius; only the curve dragged changed (#6480).
 - Fix: right-click on a toolbox button, Customize: the list now starts with that button's Properties and, for a tool, Tool Options..., which opens the tool's page of the Options (#6413).
 - Fix: Copy Contents From fits the copied contents to each frame of another size, centre on centre and in proportion: contents that fill their frame fill every frame, contents inside it stay inside. With several clip frames selected, the clip bar offers Fit Contents for all of them at once (#6414).
 - Fix: objects placed inside an object that has clones (Edit > Clone) show inside every clone, each where it stands; the clones landed out of place (#6454).
