@@ -5597,6 +5597,23 @@ pub fn draw_guides(app: &App, painter: &Painter, rect: ERect) {
         let color = to_color32(app.guide_color(g));
         draw_guide_line(app, painter, rect, g.line, color, g.style.pattern());
     }
+    // The objects on the guides layers, in the guideline colour (#5810).
+    let guide_paths = app.guide_object_paths();
+    if !guide_paths.is_empty() {
+        let color = to_color32(app.doc().metadata.guides.color);
+        for path in &guide_paths {
+            for (pts, closed) in flatten(path, &app.view) {
+                if pts.len() < 2 {
+                    continue;
+                }
+                let mut pts = pts;
+                if closed {
+                    pts.push(pts[0]);
+                }
+                painter.add(egui::Shape::line(pts, EStroke::new(1.0, color)));
+            }
+        }
+    }
     let moving = app.guide_drag_moves();
     // Each set of guidelines has its own eye in the Objects docker (#1775).
     let edited = if app.edited_guides_shown() {

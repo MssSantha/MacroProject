@@ -1326,7 +1326,45 @@ impl App {
                 return q;
             }
         }
+        // The objects on the guides layers (#5810), as guidelines: onto
+        // the nearest point of their outlines.
+        if let Some(q) = self.guide_object_point(p, tol) {
+            self.snap_mark.set(Some(crate::snap_points::Target {
+                point: q,
+                mode: crate::snap_points::SnapMode::Guideline,
+                edge: None,
+            }));
+            return q;
+        }
         edge_or_pixel()
+    }
+
+    /// The point of a guides layer object's outline (#5810) nearest `p`
+    /// within `tol`, its nodes first.
+    pub(crate) fn guide_object_point(&self, p: Point, tol: f64) -> Option<Point> {
+        use tracedraw_core::geometry::{ParamCurve, ParamCurveNearest, Shape as _};
+        let paths = self.guide_object_paths();
+        let mut node: Option<(f64, Point)> = None;
+        let mut on: Option<(f64, Point)> = None;
+        for path in &paths {
+            if !path.bounding_box().inflate(tol, tol).contains(p) {
+                continue;
+            }
+            for seg in path.segments() {
+                for q in [seg.start(), seg.end()] {
+                    let d = q.distance(p);
+                    if d <= tol && node.is_none_or(|b| d < b.0) {
+                        node = Some((d, q));
+                    }
+                }
+                let n = seg.nearest(p, 1e-6);
+                let d = n.distance_sq.sqrt();
+                if d <= tol && on.is_none_or(|b| d < b.0) {
+                    on = Some((d, seg.eval(n.t)));
+                }
+            }
+        }
+        node.or(on).map(|(_, q)| q)
     }
 
     /// `p` snapped to an angled document grid (#4395): onto the crossing

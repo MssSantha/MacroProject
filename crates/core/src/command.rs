@@ -85,6 +85,13 @@ pub enum Command {
     AddDesktopLayer {
         name: String,
     },
+    /// A guides layer (#5810) on `page`, or on the master page (every
+    /// page) when `None`, unless it has one already.
+    AddGuidesLayer {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<PageId>,
+        name: String,
+    },
     /// A master layer constrained to document page positions.
     AddRangeLayer {
         name: String,
@@ -801,6 +808,7 @@ impl Command {
             Command::AddMasterLayer { .. } => "New Master Layer",
             Command::AddRangeLayer { .. } => "New Range Layer",
             Command::AddDesktopLayer { .. } => "New Desktop Layer",
+            Command::AddGuidesLayer { .. } => "New Guides Layer",
             Command::SetLayerPageRange { .. } => "Layer Page Range",
             Command::AddMasterPage { .. } => "New Master Page",
             Command::DeleteMasterPage { .. } => "Delete Master Page",
@@ -1043,6 +1051,16 @@ impl Command {
             Command::AddMasterLayer { name, scope } => {
                 let id = doc.ids_mut().layer();
                 doc.master.push(Layer::master(id, name.clone(), *scope));
+            }
+            Command::AddGuidesLayer { page, name } => {
+                let id = doc.ids_mut().layer();
+                let layers = match page {
+                    Some(p) => &mut doc.page_mut(*p)?.layers,
+                    None => &mut doc.master,
+                };
+                if !layers.iter().any(|l| l.guides) {
+                    layers.push(Layer::guides(id, name.clone()));
+                }
             }
             Command::AddDesktopLayer { name } => {
                 if !doc.master.iter().any(|l| l.desktop) {
