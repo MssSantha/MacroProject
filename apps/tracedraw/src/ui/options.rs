@@ -1412,7 +1412,8 @@ fn general_page(app: &mut App, ui: &mut Ui) {
                     ui.checkbox(
                         &mut app.settings.alternate_splash,
                         tr("options.alternate_splash"),
-                    );
+                    )
+                    .rich_tip(crate::ui::tips::keyed("options.alternate_splash"));
                 });
                 ui.horizontal(|ui| {
                     ui.add_space(24.0);
@@ -4413,7 +4414,8 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         ui.checkbox(
             &mut app.settings.enhanced_welcome,
             tr("options.enhanced_welcome"),
-        );
+        )
+        .rich_tip(crate::ui::tips::keyed("options.enhanced_welcome"));
         ui.checkbox(
             &mut app.settings.center_dialogs,
             tr("options.center_dialogs"),
@@ -4425,7 +4427,8 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         ui.checkbox(
             &mut app.settings.rounded_corners,
             tr("options.rounded_corners"),
-        );
+        )
+        .rich_tip(crate::ui::tips::keyed("options.rounded_corners"));
         ui.checkbox(&mut app.settings.ui_shadows, tr("options.ui_shadows"))
             .rich_tip(tr("options.ui_shadows_tip"));
         ui.horizontal(|ui| {
@@ -4457,7 +4460,8 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         ui.checkbox(
             &mut app.settings.themed_font_preview,
             tr("options.themed_font_preview"),
-        );
+        )
+        .rich_tip(crate::ui::tips::keyed("options.themed_font_preview"));
         ui.checkbox(&mut app.settings.colored_icons, tr("options.colored_icons"))
             .rich_tip(tr("options.colored_icons_tip"));
         ui.checkbox(
