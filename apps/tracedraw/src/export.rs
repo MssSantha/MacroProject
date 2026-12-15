@@ -4037,6 +4037,22 @@ pub fn page_overhang(doc: &Document) -> f64 {
     (most.clamp(0.0, 50.0) * 10.0).round() / 10.0
 }
 
+/// The edge of the paper the chosen printer cannot print on (left,
+/// right, top, bottom, mm), as the system reports it: Fit to page keeps
+/// the pages inside it, so a fitted page is not cut there (#6423). None
+/// for a file, tiles or a printer that does not say.
+fn printer_edge(app: &App, st: &PrintState, first: Size) -> [f64; 4] {
+    if !st.fit_to_page || st.tile || st.destination != 0 {
+        return [0.0; 4];
+    }
+    let Some(hard) = app.printer_margins.get(st.printer.as_deref()) else {
+        return [0.0; 4];
+    };
+    let sheet = st.sheet_size_for(first).unwrap_or(first);
+    let m = hard.for_sheet(sheet.width, sheet.height);
+    [m.left, m.right, m.top, m.bottom]
+}
+
 /// The print layout for the Print dialog's settings: the imposition, the
 /// sheet, the bleed and the marks.
 pub fn print_layout(app: &App, st: &PrintState, doc: &Document) -> crate::imposition::Options {
@@ -4074,6 +4090,7 @@ pub fn print_layout(app: &App, st: &PrintState, doc: &Document) -> crate::imposi
         keep_size: st.keep_size,
         info_offset: st.info_offset,
         paper_margins: if st.tile { [0.0; 4] } else { st.margins },
+        printer_edge: printer_edge(app, st, first),
         // Moved and stretched in Print Preview, the whole page with its
         // clip, clear of the printer's margins (#536, #595).
         page_offset: st.art_offset,
