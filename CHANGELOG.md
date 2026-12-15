@@ -12,6 +12,7 @@ full, row-by-row status.
 - Window > Workspace > Essential: the fewest things on screen (no standard bar, panels or rulers) with the short menus and toolbox of the Simple interface while it is chosen; the other workspaces are unchanged.
 - Fix: right-click on a toolbox button, Customize: the list now starts with that button's Properties and, for a tool, Tool Options..., which opens the tool's page of the Options (#6413).
 - Fix: Copy Contents From fits the copied contents to each frame of another size, centre on centre and in proportion: contents that fill their frame fill every frame, contents inside it stay inside. With several clip frames selected, the clip bar offers Fit Contents for all of them at once (#6414).
+- Fix: objects placed inside an object that has clones (Edit > Clone) show inside every clone, each where it stands; the clones landed out of place (#6454).
 - Fix: objects let go on a Guides row of the Objects panel show under that row, with its guidelines; their guides layer was listed as a second layer also named Guides (#6446).
 - Fix: a middle-button drag whose press, moves and release arrive at once (posted back to back, or in one slow frame) pans the page from the press to the release; the whole drag was dropped (#6438).
 - Fix: Missing Fonts opened again for another drawing with the same missing family shows the font chosen for the session, and OK as it is keeps it; it went back to the automatic font while the list still showed the chosen one (#6441).
