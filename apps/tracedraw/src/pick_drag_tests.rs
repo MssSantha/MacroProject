@@ -9384,6 +9384,53 @@ fn a_right_click_on_a_locked_object_offers_to_unlock_it() {
 }
 
 #[test]
+fn a_right_click_on_the_selection_under_a_locked_object_opens_the_selections_menu() {
+    let (ctx, mut app, id) = setup();
+    // A locked object over part of the selected rectangle.
+    let cover = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(30.0, 20.0, 80.0, 50.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.select(vec![cover]);
+    app.apply_fill(tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(
+        30, 30, 200,
+    )));
+    app.set_locked(true);
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let right_click = |ctx: &egui::Context, app: &mut App, at: Pos2| {
+        frame(ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        frame(
+            ctx,
+            app,
+            vec![button(at, true, PointerButton::Secondary, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        frame(
+            ctx,
+            app,
+            vec![button(at, false, PointerButton::Secondary, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+    };
+    // Where the locked object covers the selection: the menu of the
+    // selection, with all its commands (#6415).
+    let covered = app.view.to_screen(Point::new(45.0, 30.0));
+    right_click(&ctx, &mut app, covered);
+    assert!(app.context_menu.is_some());
+    assert_eq!(app.context_locked, None);
+    assert_eq!(app.selection, vec![id]);
+    // On the locked object away from the selection: its own menu.
+    app.context_menu = None;
+    let beside = app.view.to_screen(Point::new(70.0, 45.0));
+    right_click(&ctx, &mut app, beside);
+    assert_eq!(app.context_locked, Some(cover));
+}
+
+#[test]
 fn removed_and_alt_shortcuts_act_on_the_keyboard() {
     let (ctx, mut app, id) = setup();
     frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
