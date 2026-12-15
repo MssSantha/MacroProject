@@ -20559,6 +20559,52 @@ fn a_right_click_on_a_tool_button_opens_its_properties() {
     assert!(app.shortcut_editor.keys_tab);
 }
 
+/// #6413: the Customize list of a tool button's right-click menu has the
+/// tool's Properties and, for a tool with settings, its page of the
+/// Options: the Pick tool's opens Options > Pick.
+#[test]
+fn a_tool_buttons_customize_list_opens_the_tools_options() {
+    use crate::ui::bars::Bar;
+    let (ctx, mut app, _) = setup();
+    let toolbox = ctx
+        .read_response(egui::Id::new(("bar_background", Bar::Toolbox.salt())))
+        .map(|r| r.rect)
+        .expect("the toolbox");
+    let find = |shapes: &[egui::Shape], label: &str| {
+        shapes.iter().find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(4.0, 4.0)),
+            _ => None,
+        })
+    };
+    let at = egui::pos2(toolbox.center().x, toolbox.top() + 30.0);
+    assert!(right_click_menu(&ctx, &mut app, at, false)
+        .iter()
+        .all(|s| *s));
+    let none = Modifiers::NONE;
+    let customize = crate::i18n::tr("bars.customize");
+    let entry = find(&frame_shapes(&ctx, &mut app, Vec::new()), &customize).expect("Customize");
+    let options = crate::i18n::tr("bars.tool_options");
+    let mut shown = None;
+    for _ in 0..6 {
+        let shapes = frame_shapes(&ctx, &mut app, vec![Event::PointerMoved(entry)]);
+        shown = find(&shapes, &options);
+        if shown.is_some() {
+            break;
+        }
+    }
+    let item = shown.expect("Tool Options in the Customize list");
+    for e in [
+        Event::PointerMoved(egui::pos2(item.x, entry.y)),
+        Event::PointerMoved(item),
+    ] {
+        frame(&ctx, &mut app, vec![e], none);
+    }
+    frame(&ctx, &mut app, vec![button(item, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(item, false, PointerButton::Primary, none)], none);
+    assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::Options));
+    assert_eq!(app.options_page, crate::ui::options::OptionsPage::Pick);
+}
+
 /// A dimension without arrowheads drawn across the page with its tool
 /// and dragged with the Pick tool keeps its selection box around its
 /// line and label, moved sideways and upwards (#996).
