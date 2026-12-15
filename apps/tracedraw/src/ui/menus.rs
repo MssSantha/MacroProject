@@ -7373,6 +7373,8 @@ mod empty_context_submenu_tests {
             "menu.window.workspace_export",
             "menu.window.workspace_import",
             "bars.customize_options",
+            "bars.item_properties",
+            "bars.tool_options",
         ] {
             preferences.set_visible("toolbar", key, false);
         }

@@ -5097,6 +5097,74 @@ fn a_middle_pan_goes_from_the_press_to_the_release() {
     );
 }
 
+/// #6438: a middle-button drag whose press, moves and release arrive
+/// together (posted back to back, or one slow frame) still pans, from
+/// the press to the release; so does one whose moves and release come
+/// in the frame after the press. A middle click without a move pans
+/// nothing.
+#[test]
+fn a_middle_drag_arriving_in_one_frame_still_pans() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let none = Modifiers::NONE;
+    let at = |app: &App| app.view.to_screen(Point::new(0.0, 0.0));
+    let start = app.view.to_screen(Point::new(150.0, 200.0));
+    let step = |x: f32, y: f32| start + egui::vec2(x, y);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(start)], none);
+    let before = at(&app);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            button(start, true, PointerButton::Middle, none),
+            Event::PointerMoved(step(20.0, 10.0)),
+            Event::PointerMoved(step(60.0, 30.0)),
+            button(step(60.0, 30.0), false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(60.0, 30.0)).length() < 0.01,
+        "one frame: {moved:?}"
+    );
+    // The press alone, then the moves and the release.
+    let start = step(60.0, 30.0);
+    let before = at(&app);
+    frame(&ctx, &mut app, vec![button(start, true, PointerButton::Middle, none)], none);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(start + egui::vec2(-30.0, 5.0)),
+            Event::PointerMoved(start + egui::vec2(-50.0, 15.0)),
+            button(start + egui::vec2(-50.0, 15.0), false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(-50.0, 15.0)).length() < 0.01,
+        "two frames: {moved:?}"
+    );
+    // A click.
+    let start = start + egui::vec2(-50.0, 15.0);
+    let before = at(&app);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            button(start, true, PointerButton::Middle, none),
+            button(start, false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    assert_eq!(at(&app), before);
+}
+
 /// #1929: the Polygon tool dragged with Ctrl draws a regular polygon,
 /// every side the same length, not a polygon stretched to fill the
 /// square Ctrl holds the drag to (as wide as high); without Ctrl the
@@ -20557,6 +20625,52 @@ fn a_right_click_on_a_tool_button_opens_its_properties() {
         "{picked} is a tool"
     );
     assert!(app.shortcut_editor.keys_tab);
+}
+
+/// #6413: the Customize list of a tool button's right-click menu has the
+/// tool's Properties and, for a tool with settings, its page of the
+/// Options: the Pick tool's opens Options > Pick.
+#[test]
+fn a_tool_buttons_customize_list_opens_the_tools_options() {
+    use crate::ui::bars::Bar;
+    let (ctx, mut app, _) = setup();
+    let toolbox = ctx
+        .read_response(egui::Id::new(("bar_background", Bar::Toolbox.salt())))
+        .map(|r| r.rect)
+        .expect("the toolbox");
+    let find = |shapes: &[egui::Shape], label: &str| {
+        shapes.iter().find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + egui::vec2(4.0, 4.0)),
+            _ => None,
+        })
+    };
+    let at = egui::pos2(toolbox.center().x, toolbox.top() + 30.0);
+    assert!(right_click_menu(&ctx, &mut app, at, false)
+        .iter()
+        .all(|s| *s));
+    let none = Modifiers::NONE;
+    let customize = crate::i18n::tr("bars.customize");
+    let entry = find(&frame_shapes(&ctx, &mut app, Vec::new()), &customize).expect("Customize");
+    let options = crate::i18n::tr("bars.tool_options");
+    let mut shown = None;
+    for _ in 0..6 {
+        let shapes = frame_shapes(&ctx, &mut app, vec![Event::PointerMoved(entry)]);
+        shown = find(&shapes, &options);
+        if shown.is_some() {
+            break;
+        }
+    }
+    let item = shown.expect("Tool Options in the Customize list");
+    for e in [
+        Event::PointerMoved(egui::pos2(item.x, entry.y)),
+        Event::PointerMoved(item),
+    ] {
+        frame(&ctx, &mut app, vec![e], none);
+    }
+    frame(&ctx, &mut app, vec![button(item, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(item, false, PointerButton::Primary, none)], none);
+    assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::Options));
+    assert_eq!(app.options_page, crate::ui::options::OptionsPage::Pick);
 }
 
 /// A dimension without arrowheads drawn across the page with its tool
@@ -36126,6 +36240,56 @@ fn delete_right_after_a_node_marquee_deletes_its_nodes() {
             "during drag {during_drag}: {p:?}"
         );
     }
+}
+
+/// Two clip frames of other sizes picked together: the clip bar shows
+/// Fit Contents, and Fit Proportionally fits each frame's contents to
+/// its own box (#6414: the bar showed only for one frame).
+#[test]
+fn the_clip_bar_fits_the_contents_of_several_frames() {
+    let (ctx, mut app, rect) = setup();
+    let clip = |app: &mut App, r: Rect, inside: Rect| {
+        let frame = app
+            .new_shape(ShapeKind::Rect { rect: r, radius: 0.0, corners: None })
+            .expect("frame");
+        let pic = app
+            .new_shape(ShapeKind::Rect { rect: inside, radius: 0.0, corners: None })
+            .expect("contents");
+        app.place_inside(vec![pic], frame);
+        (frame, pic)
+    };
+    let (a, pa) = clip(&mut app, Rect::new(80.0, 10.0, 120.0, 50.0), Rect::new(85.0, 15.0, 95.0, 25.0));
+    let (b, pb) = clip(&mut app, Rect::new(130.0, 10.0, 210.0, 30.0), Rect::new(135.0, 12.0, 140.0, 17.0));
+    app.run(tracedraw_core::Command::DeleteShapes { shapes: vec![rect] });
+    app.select(vec![a, b]);
+    let find = |shapes: &[egui::Shape], label: &str| {
+        shapes.iter().find_map(|s| match s {
+            egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
+                Some(t.pos + egui::vec2(4.0, 4.0))
+            }
+            _ => None,
+        })
+    };
+    let none = Modifiers::NONE;
+    let fit = crate::i18n::tr("clip.fit_contents");
+    // The bar settles over a frame or two.
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        shapes = frame_shapes(&ctx, &mut app, Vec::new());
+    }
+    let at = find(&shapes, &fit).expect("Fit Contents on the bar");
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], none);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Primary, none)], none);
+    let label = crate::i18n::tr("clip.fit_proportional");
+    let item = find(&frame_shapes(&ctx, &mut app, Vec::new()), &label).expect("the list");
+    frame(&ctx, &mut app, vec![Event::PointerMoved(item)], none);
+    frame(&ctx, &mut app, vec![button(item, true, PointerButton::Primary, none)], none);
+    frame(&ctx, &mut app, vec![button(item, false, PointerButton::Primary, none)], none);
+    let inside = |id| app.doc().shape_on_page(id).expect("contents").bounds();
+    let (ia, ib) = (inside(pa), inside(pb));
+    assert!((ia.width() - 40.0).abs() < 1e-6 && (ia.center().x - 100.0).abs() < 1e-6, "{ia:?}");
+    assert!((ib.height() - 20.0).abs() < 1e-6 && (ib.center().x - 170.0).abs() < 1e-6, "{ib:?}");
 }
 
 /// While a text is being edited Alt+arrows move the typing cursor; with

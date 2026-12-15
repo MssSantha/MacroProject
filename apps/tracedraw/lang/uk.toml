@@ -9592,6 +9592,8 @@ convert.goto_hint = "Перейти до цього рядка." # mt
 
 # Keys added in upstream after the initial Ukrainian draft.
 bars.button_properties = "Властивості..." # mt
+bars.item_properties = "Властивості..." # mt
+bars.tool_options = "Параметри інструмента..." # mt
 contour.copy_from = "Copy Contour From..." # review
 contour.copy_from_desc = "Gives the selected objects the contour of the object you click next." # review
 dimension.text_background = "Text background" # review

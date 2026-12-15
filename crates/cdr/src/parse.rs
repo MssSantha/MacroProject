@@ -5421,6 +5421,28 @@ impl<'a> Ctx<'a> {
         granted
     }
 
+    /// An object's `ftil`: six f64, the matrix its fill's tiles are laid
+    /// by (rows a c e; b d f as in `trfd`, the offsets in coordinate
+    /// units). `None` when it cannot be read, or leaves the tiles as they
+    /// are (no turn, scale or skew).
+    fn fill_transform(&self, d: &[u8]) -> Option<Affine> {
+        let mut r = self.reader(d);
+        let unit = if self.v16() { UNIT16_MM } else { UNIT_MM };
+        let (a, c, e, b, dd, f) = (r.f64()?, r.f64()?, r.f64()?, r.f64()?, r.f64()?, r.f64()?);
+        let m = Affine::new([a, b, c, dd, e * unit, f * unit]);
+        let linear = [a, b, c, dd];
+        if !m.as_coeffs().iter().all(|x| x.is_finite())
+            || (a * dd - b * c).abs() < 1e-9
+            || linear
+                .iter()
+                .zip([1.0, 0.0, 0.0, 1.0])
+                .all(|(x, i)| (x - i).abs() < 1e-9)
+        {
+            return None;
+        }
+        Some(m)
+    }
+
     /// `obj `: one object, built from its `loda` (attributes) and `trfd`.
     fn read_object(
         &mut self,
@@ -5430,10 +5452,13 @@ impl<'a> Ctx<'a> {
     ) -> Option<Shape> {
         let mut loda = None;
         let mut trfd = None;
+        let mut ftil = None;
         let mut envds: Vec<&Chunk> = Vec::new();
         oc.walk(&mut |c, _| {
             if (c.is(b"loda") || c.is(b"lobj")) && loda.is_none() {
                 loda = Some(c);
+            } else if c.is(b"ftil") && ftil.is_none() {
+                ftil = Some(c);
             } else if c.is(b"trfd") && trfd.is_none() {
                 trfd = Some(c);
             } else if c.is(b"envd") && trfd.is_some() {
@@ -6007,6 +6032,22 @@ impl<'a> Ctx<'a> {
             };
         }
         shape.fill = fill;
+        // A vector pattern's tiles laid by the object's fill transform
+        // (#6437: the tiles of a version 13 label, scaled to a third,
+        // opened at their full size).
+        if let (Fill::Pattern(tracedraw_core::style::Pattern::Vector { .. }), Some(ftil)) =
+            (&shape.fill, ftil)
+        {
+            let d = self.data(ftil);
+            if let Some(m) = self.fill_transform(d) {
+                let on_page = Affine::translate((page_size.width / 2.0, page_size.height / 2.0))
+                    * self.outer_transform
+                    * m;
+                if let Fill::Pattern(p) = &mut shape.fill {
+                    lay_vector_pattern(p, on_page);
+                }
+            }
+        }
         // Version 16+: a fountain's colours with their own transparency
         // (#3866): the alphas are in the style string only.
         if let (Fill::Fountain(f), Some(alphas)) = (
@@ -19041,6 +19082,67 @@ pub(crate) mod tests {
         [u32s(&[id]), drawing].concat()
     }
 
+    /// #6437: an object's fill transform (`ftil`) lays a vector pattern's
+    /// tiles: each point of the tile's drawing lands where the matrix
+    /// takes it, turned, skewed, scaled or flipped; the identity leaves
+    /// the pattern as it was.
+    #[test]
+    fn a_fill_transform_lays_a_vector_patterns_tiles() {
+        use tracedraw_core::style::Pattern;
+        let rect = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(2.0, 1.0, 12.0, 4.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        let pattern = Pattern::Vector {
+            shapes: vec![rect],
+            tile: Size::new(20.0, 10.0),
+            placement: Default::default(),
+        };
+        let lands = |p: &Pattern, q: Point| -> Point {
+            let Pattern::Vector { shapes, tile, placement } = p else {
+                unreachable!()
+            };
+            let size = placement.size.unwrap_or(*tile);
+            let stretch = Affine::scale_non_uniform(size.width / tile.width, size.height / tile.height);
+            placement.place() * stretch * shapes[0].transform * q
+        };
+        let corners = [Point::new(2.0, 1.0), Point::new(12.0, 1.0), Point::new(2.0, 4.0)];
+        for m in [
+            Affine::new([0.34, 0.0, 0.0, 0.39, -1160.0, 1725.0]),
+            Affine::new([-0.2246, -0.1302, 0.1885, -0.1551, -4217.0, 2770.0]),
+            Affine::rotate(0.5) * Affine::skew(0.3, 0.0) * Affine::scale(0.5),
+            Affine::new([0.5, 0.0, 0.0, -0.5, 3.0, 4.0]),
+        ] {
+            let mut p = pattern.clone();
+            lay_vector_pattern(&mut p, m);
+            for q in corners {
+                let (got, want) = (lands(&p, q), m * q);
+                assert!((got - want).hypot() < 1e-6, "{m:?} {q:?}: {got:?} {want:?}");
+            }
+            let size = p.placement().size.expect("a size");
+            assert!(size.width > 0.0 && size.height > 0.0);
+        }
+        // The identity (as almost every object's `ftil`) is no transform.
+        let d: Vec<u8> = [1.0f64, 0.0, 0.0, 0.0, 1.0, 0.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let main = riff(b"CDRD", &chunk(b"ftil", &d));
+        let tree = crate::riff::parse(&main).unwrap();
+        let ctx = Ctx::new(&main, &tree, 13);
+        assert_eq!(ctx.fill_transform(&d), None);
+        let d: Vec<u8> = [0.5f64, 0.0, 10_000.0, 0.0, 0.25, -20_000.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let m = ctx.fill_transform(&d).expect("a scale");
+        assert!((m * Point::ZERO - Point::new(1.0, -2.0)).hypot() < 1e-9, "offsets in units");
+    }
+
     #[test]
     fn version_27_vector_pattern_fill_layout() {
         let vpat = vpat_with_a_rectangle(19);
@@ -22179,4 +22281,51 @@ mod mend_tests {
         let mut q = vec![text(&["a?"])];
         assert_eq!(mend_question_marks(&mut q, &["a?".to_string()]), 0);
     }
+}
+
+/// Lay the tiles of a vector pattern by `m`, the matrix that takes its
+/// tile (millimetres, Y up, origin at its bottom-left corner) to the page:
+/// its turn, skew and size go in the placement, a flip into the tile's
+/// drawing (#6437).
+fn lay_vector_pattern(p: &mut tracedraw_core::style::Pattern, m: Affine) {
+    let tracedraw_core::style::Pattern::Vector {
+        shapes,
+        tile,
+        placement,
+    } = p
+    else {
+        return;
+    };
+    let [a, b, c, d, e, f] = m.as_coeffs();
+    let (w, h) = (tile.width, tile.height);
+    let len = a.hypot(b);
+    if len < 1e-12 || w < 1e-12 || h < 1e-12 {
+        return;
+    }
+    let turn = b.atan2(a);
+    let (cos, sin) = (turn.cos(), turn.sin());
+    // The tile's upward side in the turned frame: along and across.
+    let along = c * cos + d * sin;
+    let mut across = -c * sin + d * cos;
+    let mut origin = Point::new(e, f);
+    if across < 0.0 {
+        // Flipped: the drawing turned upside down in its tile, the
+        // tile's bottom moved to where its top lands.
+        let flip = Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, h]);
+        for s in shapes.iter_mut() {
+            s.transform = flip * s.transform;
+        }
+        origin = Point::new(e + c * h, f + d * h);
+        across = -across;
+    }
+    if across < 1e-12 {
+        return;
+    }
+    let along = if (-c * sin + d * cos) < 0.0 { -along } else { along };
+    placement.size = Some(Size::new(len * w, across * h));
+    placement.rotation = turn.to_degrees();
+    placement.skew = (along / across).atan().to_degrees();
+    placement.offset_x = origin.x;
+    placement.offset_y = origin.y;
+    placement.transform_with_object = false;
 }
