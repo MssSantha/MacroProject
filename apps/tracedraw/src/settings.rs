@@ -2988,6 +2988,11 @@ pub struct SnapPrefs {
     /// object can meet its own mirror image or another's (#5901). Off at
     /// first: only the objects themselves.
     pub symmetry_copies: bool,
+    /// Options > Snapping: guidelines pull the pointer from farther away
+    /// than objects do, `guides_threshold_px` instead of `threshold_px`
+    /// (the larger of the two), so they feel like magnets. On at first.
+    pub guides_farther: bool,
+    pub guides_threshold_px: f64,
 }
 
 impl Default for SnapPrefs {
@@ -3010,6 +3015,8 @@ impl Default for SnapPrefs {
             align: Default::default(),
             dynamic: Default::default(),
             symmetry_copies: false,
+            guides_farther: true,
+            guides_threshold_px: 16.0,
         }
     }
 }

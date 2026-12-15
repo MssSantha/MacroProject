@@ -2805,6 +2805,30 @@ fn snapping_page(app: &mut App, ui: &mut Ui) {
             "options.snap_to_guidelines",
             "options.snap_to_guidelines_tip",
         ));
+    // Guidelines pull from farther than objects (on at first).
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        ui.checkbox(
+            &mut app.settings.snap.guides_farther,
+            tr("options.guides_farther"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.guides_farther",
+            "options.guides_farther_tip",
+        ));
+        ui.add_enabled_ui(app.settings.snap.guides_farther, |ui| {
+            ui.add_sized(
+                [70.0, 22.0],
+                crate::ui::field::NumField::new(&mut app.settings.snap.guides_threshold_px)
+                    .range(1.0..=100.0),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.guides_farther",
+                "options.guides_farther_tip",
+            ));
+            ui.label(tr("options.pixels"));
+        });
+    });
     ui.checkbox(&mut app.snap.grid, tr("options.snap_to_grid"))
         .rich_tip(crate::ui::tips::pair(
             "options.snap_to_grid",

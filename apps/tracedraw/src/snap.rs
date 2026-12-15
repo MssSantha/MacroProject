@@ -346,6 +346,38 @@ impl App {
         self.settings.snap.threshold_px.clamp(1.0, 100.0) / self.view.zoom.max(1e-6) as f64
     }
 
+    /// How far a guideline pulls the pointer: farther than objects with
+    /// Options > Snapping "Guidelines pull from farther away" on.
+    pub(crate) fn guide_snap_tolerance(&self) -> f64 {
+        let s = &self.settings.snap;
+        if !s.guides_farther {
+            return self.snap_tolerance();
+        }
+        let px = s.guides_threshold_px.clamp(1.0, 100.0).max(s.threshold_px.clamp(1.0, 100.0));
+        px / self.view.zoom.max(1e-6) as f64
+    }
+
+    /// The upright guidelines' x values (`x_axis`) or the level ones' y
+    /// values that the pointer snaps to, for the guidelines' own reach.
+    fn guide_axis_values(&self, x_axis: bool) -> Vec<f64> {
+        if !self.settings.snap.guides_farther {
+            return Vec::new();
+        }
+        // Guidelines being dragged are left out: they would reach their
+        // own old place.
+        self.other_guide_stops(x_axis)
+    }
+
+    /// The reach of candidate `c` on its axis: a guideline's, else the
+    /// objects'.
+    fn reach_of(c: f64, guides: &[f64], tol: f64, guide_tol: f64) -> f64 {
+        if guides.contains(&c) {
+            guide_tol
+        } else {
+            tol
+        }
+    }
+
     /// The pieces of `still` within the snapping radius of `p`: what a
     /// node dragged there snaps to of its own curves.
     pub(crate) fn still_near<'a>(&self, still: &'a StillGeometry, p: Point) -> Vec<&'a Geo> {
@@ -488,12 +520,13 @@ impl App {
 
     /// The nearest of `candidates` (guidelines, baselines, edges) within
     /// the snapping radius of `v`; neither the grid nor whole pixels.
-    fn snap_line(&self, v: f64, candidates: &[f64]) -> Option<f64> {
+    fn snap_line(&self, v: f64, candidates: &[f64], horizontal: bool) -> Option<f64> {
         let tol = self.snap_tolerance();
+        let (guides, guide_tol) = (self.guide_axis_values(horizontal), self.guide_snap_tolerance());
         candidates
             .iter()
             .map(|c| (*c, (c - v).abs()))
-            .filter(|(_, d)| *d <= tol)
+            .filter(|(c, d)| *d <= Self::reach_of(*c, &guides, tol, guide_tol))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(c, _)| c)
     }
@@ -508,10 +541,11 @@ impl App {
         pixels: bool,
     ) -> Option<f64> {
         let tol = self.snap_tolerance();
+        let (guides, guide_tol) = (self.guide_axis_values(horizontal), self.guide_snap_tolerance());
         let mut best: Option<(f64, f64)> = None;
         for c in candidates {
             let d = (c - v).abs();
-            if d <= tol && best.map(|b| d < b.1).unwrap_or(true) {
+            if d <= Self::reach_of(*c, &guides, tol, guide_tol) && best.map(|b| d < b.1).unwrap_or(true) {
                 best = Some((*c, d));
             }
         }
@@ -1270,7 +1304,7 @@ impl App {
             return edge_or_pixel();
         }
         // Angled guides: project onto the nearest one within tolerance.
-        let tol = self.snap_tolerance();
+        let tol = self.guide_snap_tolerance();
         if let Ok(guides) = self.snap_guides_on_page() {
             let mut best: Option<(f64, Point)> = None;
             for g in &guides {
@@ -1325,7 +1359,7 @@ impl App {
             return None;
         }
         let guides = self.snap_guides_on_page().ok()?;
-        let tol = self.snap_tolerance();
+        let tol = self.guide_snap_tolerance();
         let lines: Vec<(bool, Point, tracedraw_core::geometry::Vec2)> = guides
             .iter()
             .map(|g| {
@@ -1626,7 +1660,7 @@ impl App {
             let mut hit = false;
             let on_axis = |v: f64, c: &[f64], horizontal: bool, caught: bool| {
                 if caught {
-                    self.snap_line(v, c)
+                    self.snap_line(v, c, horizontal)
                 } else {
                     self.snap_axis(v, c, horizontal)
                 }
@@ -2746,8 +2780,50 @@ mod tests {
         let d = app.snap_move_from(Some(grab), b, Vec2::new(31.5, 0.0), None);
         assert!((d.x - 30.0).abs() < 1e-9 && d.y.abs() < 1e-9, "{d:?}");
         // Beyond the radius the move is as the pointer made it.
+        app.settings.snap.guides_farther = false;
         let d = app.snap_move_from(Some(grab), b, Vec2::new(35.0, 0.0), None);
         assert!((d.x - 35.0).abs() < 1e-9, "{d:?}");
+        // With guides reaching farther (the default) the same move is
+        // still caught by the guideline.
+        app.settings.snap.guides_farther = true;
+        app.settings.snap.guides_threshold_px = 16.0;
+        let tol = app.guide_snap_tolerance();
+        assert!(tol > 5.0, "{tol}");
+        let d = app.snap_move_from(Some(grab), b, Vec2::new(35.0, 0.0), None);
+        assert!((d.x - 30.0).abs() < 1e-9, "{d:?}");
+    }
+
+    #[test]
+    fn guides_catch_from_farther_than_objects() {
+        let mut app = app();
+        app.settings.snap.threshold_px = 3.0;
+        app.settings.snap.objects = true;
+        let page = app.page;
+        app.run(Command::AddGuide {
+            page,
+            guide: Guide::vertical(50.0),
+        });
+        let other = rect(&mut app, 100.0, 0.0, 120.0, 20.0);
+        let moved = rect(&mut app, 20.0, 40.0, 40.0, 60.0);
+        let _ = other;
+        app.select(vec![moved]);
+        let b = app.selection_bounds().unwrap();
+        let near = app.snap_tolerance();
+        let far = app.guide_snap_tolerance();
+        assert!(far > near * 4.0, "{near} {far}");
+        // The right edge (40) pushed to 2.5 tolerances short of the guide:
+        // the guide catches it.
+        let gap = near * 2.5;
+        let d = app.snap_move_from(None, b, Vec2::new(10.0 - gap, 0.0), None);
+        assert!((d.x - 10.0).abs() < 1e-9, "{d:?}");
+        // The same gap short of the other object's left edge (100) is not
+        // caught: objects keep their own, smaller reach.
+        let d = app.snap_move_from(None, b, Vec2::new(60.0 - gap, 0.0), None);
+        assert!((d.x - (60.0 - gap)).abs() < 1e-9, "{d:?}");
+        // With the option off guides reach as far as objects again.
+        app.settings.snap.guides_farther = false;
+        let d = app.snap_move_from(None, b, Vec2::new(10.0 - gap, 0.0), None);
+        assert!((d.x - (10.0 - gap)).abs() < 1e-9, "{d:?}");
     }
 
     #[test]
