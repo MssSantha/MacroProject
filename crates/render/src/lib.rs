@@ -19570,11 +19570,18 @@ mod band_tests {
         // Every run hands over every row once, each band as the picture
         // has it.
         let check = |got: &[(u32, Pixmap)], picture: &Pixmap| {
-            assert!(
-                got.len() > cores.min(16),
-                "more bands than cores: {}",
-                got.len()
-            );
+            // More bands than cores while the 700 rows hold more bands of
+            // 64 rows than there are cores; on a machine with more cores
+            // than that (16 cores: 15 bands of 48 rows) there are fewer
+            // bands than cores, but still several (#6398).
+            assert!(got.len() > 1, "drawn in bands: {}", got.len());
+            if 700 / 64 > cores.min(16) {
+                assert!(
+                    got.len() > cores.min(16),
+                    "more bands than cores: {}",
+                    got.len()
+                );
+            }
             let mut covered = vec![0u8; 700];
             for (y0, rows) in got {
                 assert_eq!(rows.width(), 900);
