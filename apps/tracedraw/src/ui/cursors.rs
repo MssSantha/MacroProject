@@ -2546,6 +2546,7 @@ mod tests {
             shadow: None,
             effects: Vec::new(),
             fill_source: None,
+            from_picture: false,
         });
         app.eyedropper_apply = true;
         assert_eq!(
