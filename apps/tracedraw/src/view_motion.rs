@@ -393,7 +393,16 @@ impl App {
         let dragging = response.dragged_by(egui::PointerButton::Middle);
         let stopped = response.drag_stopped_by(egui::PointerButton::Middle);
         if !dragging && !stopped {
-            self.middle_pan_at = None;
+            // A press, moves and release that came in one go: no drag was
+            // seen, but the page still goes from the press to the release
+            // (#6438: the whole drag was dropped). A press still held is
+            // kept for the frame where its release comes.
+            let (delta, held) = middle_burst(response, self.middle_pan_at.take());
+            self.middle_pan_at = held;
+            if let Some(delta) = delta {
+                self.pan_drag(delta, &response.ctx);
+                return true;
+            }
             return false;
         }
         let (origin, latest, release) = response.ctx.input(|i| {
@@ -450,6 +459,42 @@ impl App {
             ctx.request_repaint();
         }
     }
+}
+
+/// How far a middle-button drag went that egui saw as no drag: its press
+/// (in this frame, else `earlier`, a press of a frame before) and its
+/// release both seen, the press on `response`'s area and the release
+/// farther from it than a click goes. With it, the press of this frame
+/// still held, if any.
+fn middle_burst(response: &egui::Response, earlier: Option<Pos2>) -> (Option<Vec2>, Option<Pos2>) {
+    let max_click = response.ctx.options(|o| o.input_options.max_click_dist);
+    response.ctx.input(|i| {
+        let mut press = earlier;
+        let mut released = None;
+        for e in &i.events {
+            if let egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Middle,
+                pressed,
+                ..
+            } = e
+            {
+                if *pressed {
+                    press = response.rect.contains(*pos).then_some(*pos);
+                    released = None;
+                } else {
+                    released = Some(*pos);
+                }
+            }
+        }
+        let Some(release) = released else {
+            return (None, press.filter(|_| i.pointer.middle_down()));
+        };
+        let delta = press
+            .map(|p| release - p)
+            .filter(|d| d.length() > max_click);
+        (delta, None)
+    })
 }
 
 #[cfg(test)]

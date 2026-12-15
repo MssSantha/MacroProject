@@ -5097,6 +5097,74 @@ fn a_middle_pan_goes_from_the_press_to_the_release() {
     );
 }
 
+/// #6438: a middle-button drag whose press, moves and release arrive
+/// together (posted back to back, or one slow frame) still pans, from
+/// the press to the release; so does one whose moves and release come
+/// in the frame after the press. A middle click without a move pans
+/// nothing.
+#[test]
+fn a_middle_drag_arriving_in_one_frame_still_pans() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let none = Modifiers::NONE;
+    let at = |app: &App| app.view.to_screen(Point::new(0.0, 0.0));
+    let start = app.view.to_screen(Point::new(150.0, 200.0));
+    let step = |x: f32, y: f32| start + egui::vec2(x, y);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(start)], none);
+    let before = at(&app);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            button(start, true, PointerButton::Middle, none),
+            Event::PointerMoved(step(20.0, 10.0)),
+            Event::PointerMoved(step(60.0, 30.0)),
+            button(step(60.0, 30.0), false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(60.0, 30.0)).length() < 0.01,
+        "one frame: {moved:?}"
+    );
+    // The press alone, then the moves and the release.
+    let start = step(60.0, 30.0);
+    let before = at(&app);
+    frame(&ctx, &mut app, vec![button(start, true, PointerButton::Middle, none)], none);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::PointerMoved(start + egui::vec2(-30.0, 5.0)),
+            Event::PointerMoved(start + egui::vec2(-50.0, 15.0)),
+            button(start + egui::vec2(-50.0, 15.0), false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    let moved = at(&app) - before;
+    assert!(
+        (moved - egui::vec2(-50.0, 15.0)).length() < 0.01,
+        "two frames: {moved:?}"
+    );
+    // A click.
+    let start = start + egui::vec2(-50.0, 15.0);
+    let before = at(&app);
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            button(start, true, PointerButton::Middle, none),
+            button(start, false, PointerButton::Middle, none),
+        ],
+        none,
+    );
+    frame(&ctx, &mut app, Vec::new(), none);
+    assert_eq!(at(&app), before);
+}
+
 /// #1929: the Polygon tool dragged with Ctrl draws a regular polygon,
 /// every side the same length, not a polygon stretched to fill the
 /// square Ctrl holds the drag to (as wide as high); without Ctrl the
