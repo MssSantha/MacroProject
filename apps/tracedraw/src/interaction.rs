@@ -2471,8 +2471,7 @@ impl App {
         // A picture edited in place takes the pointer; the middle button
         // still pans there, as everywhere (#3855).
         if self.pixel_edit.is_some() {
-            if response.dragged_by(PointerButton::Middle) {
-                self.pan_drag(response.drag_delta(), &response.ctx);
+            if self.middle_pan(response) {
                 return;
             }
             self.pixel_edit_input(response, pointer, mods);
@@ -2526,8 +2525,7 @@ impl App {
 
         // Middle button always pans. A shape being drawn with the left
         // button held follows the pointer over the moving page (#1923).
-        if response.dragged_by(PointerButton::Middle) {
-            self.pan_drag(response.drag_delta(), &response.ctx);
+        if self.middle_pan(response) {
             if matches!(self.drag, Drag::Box { .. })
                 && response.ctx.input(|i| i.pointer.primary_down())
             {
@@ -3613,6 +3611,12 @@ impl App {
     fn pick_drag_to(&mut self, p: Point, mods: Modifiers) {
         // The Windows standard keys (Options > Tools > Pick, #1436).
         let mods = self.pick_mods(mods);
+        if let Drag::Scale {
+            mods: scale_mods, ..
+        } = &mut self.drag
+        {
+            *scale_mods = crate::app::HandleMods::of(mods);
+        }
         if let Drag::ShadowHandle {
             handle,
             grab,
@@ -3808,10 +3812,7 @@ impl App {
                 *touching = mods.alt != self.settings.marquee_touching;
             }
             Drag::Scale {
-                current,
-                mods: m,
-                snapped,
-                ..
+                current, snapped, ..
             } => {
                 // The handle snaps to other objects, guidelines, the grid
                 // and the page, and to where the selection stood once away
@@ -3819,7 +3820,6 @@ impl App {
                 // changes.
                 *current = snapped_handle;
                 *snapped = scale_snapped;
-                *m = crate::app::HandleMods::of(mods);
             }
             Drag::Skew {
                 current, mods: m, ..
@@ -6905,6 +6905,18 @@ impl App {
             self.zoom_step(false);
         }
         if pressed(Key::Delete, Modifiers::NONE) || pressed(Key::Backspace, Modifiers::NONE) {
+            // A node marquee still open (Delete pressed before or with the
+            // release) first takes its nodes, so the key deletes those
+            // rather than the whole object (#6386).
+            if self.tool == Tool::Shape {
+                match std::mem::replace(&mut self.drag, Drag::None) {
+                    Drag::NodeMarquee { start, current } => {
+                        self.finish_node_marquee(start, current)
+                    }
+                    Drag::NodeLasso { points } => self.finish_node_lasso(&points),
+                    other => self.drag = other,
+                }
+            }
             if self.curve.is_some() {
                 // While a curve is drawn the keys take its last node back,
                 // never the selection (#1527).

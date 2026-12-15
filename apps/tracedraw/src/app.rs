@@ -2099,6 +2099,9 @@ pub struct App {
     pub benchmark: crate::ui::benchmark::Bench,
     /// The pan's slide after a flick (#831).
     pub pan_inertia: crate::view_motion::PanInertia,
+    /// Where the view last panned to under a middle-button drag: the
+    /// next move pans from there (#6394).
+    pub middle_pan_at: Option<egui::Pos2>,
     /// The Font Sampler docker.
     pub font_sampler: crate::ui::font_sampler::FontSampler,
     /// View > Draw in Perspective.
@@ -4198,6 +4201,7 @@ impl App {
             wheel_warp: None,
             benchmark: Default::default(),
             pan_inertia: Default::default(),
+            middle_pan_at: None,
             font_sampler: Default::default(),
             perspective: None,
             effect_picker: Default::default(),
@@ -8022,6 +8026,11 @@ impl App {
     }
 
     pub fn choose_tool(&mut self, tool: Tool) {
+        // A tool chosen in the toolbox or by its key ends choosing pages
+        // in the Multipage View, so clicks reach objects again (#6324).
+        if self.page_batch.picking {
+            self.set_page_picking(false);
+        }
         // An eyedropper chosen again (toolbox, its key, Space back to it)
         // starts out sampling, with the pipette: it stayed in Apply mode
         // with the colour taken last, so a new colour needed Ctrl+click

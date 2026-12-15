@@ -363,6 +363,10 @@ pub struct Settings {
     /// The Find Functions field at the end of the menu bar (#4574).
     #[serde(default = "default_true")]
     pub search_field: bool,
+    /// Find Functions: the box's width and list height, as the user left
+    /// them with its corner; none keeps the usual size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_box_size: Option<[f32; 2]>,
     pub show_welcome_on_start: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
@@ -2989,6 +2993,11 @@ pub struct SnapPrefs {
     /// object can meet its own mirror image or another's (#5901). Off at
     /// first: only the objects themselves.
     pub symmetry_copies: bool,
+    /// Options > Snapping: guidelines pull the pointer from farther away
+    /// than objects do, `guides_threshold_px` instead of `threshold_px`
+    /// (the larger of the two), so they feel like magnets. On at first.
+    pub guides_farther: bool,
+    pub guides_threshold_px: f64,
 }
 
 impl Default for SnapPrefs {
@@ -3011,6 +3020,8 @@ impl Default for SnapPrefs {
             align: Default::default(),
             dynamic: Default::default(),
             symmetry_copies: false,
+            guides_farther: true,
+            guides_threshold_px: 16.0,
         }
     }
 }
@@ -3624,6 +3635,7 @@ impl Default for Settings {
             search_recent: Vec::new(),
             search_favorites: Vec::new(),
             search_field: true,
+            search_box_size: None,
             show_welcome_on_start: true,
             mark_new_features: false,
             mark_own_features: false,

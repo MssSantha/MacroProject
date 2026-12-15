@@ -3225,7 +3225,23 @@ impl Renderer<'_> {
             return;
         }
         // Characters with their own fill or outline: one text a look.
-        if let Some(parts) = shape.text_parts() {
+        // The drop shadow is the whole text's, cast once beneath the
+        // parts: the first part kept it, so only its characters cast one
+        // (#6408).
+        if let Some(mut parts) = shape.text_parts() {
+            if let Some(sh) = shape.shadow.as_ref() {
+                if !self.flags.wireframe
+                    && sh.opacity > 0.0
+                    && shape.visible
+                    && shape.opacity > 0.0
+                {
+                    let page_path = (parent * shape.transform) * shape.local_path();
+                    self.draw_object_shadow(sh, shape, parent, &page_path);
+                }
+                for p in &mut parts {
+                    p.shadow = None;
+                }
+            }
             for p in &parts {
                 self.draw_shape(p, parent);
             }
@@ -3493,6 +3509,8 @@ impl Renderer<'_> {
                 let mut paint = Paint::default();
                 paint.anti_alias = self.flags.anti_alias;
                 paint.set_color_rgba8(208, 208, 208, 255);
+                // Over the objects beneath without hiding them (#6383).
+                paint.blend_mode = tiny_skia::BlendMode::Multiply;
                 self.pixmap
                     .fill_path(&sk, &paint, FillRule::Winding, Transform::identity(), None);
                 // Corner to corner, the mark of a picture left out
@@ -4044,6 +4062,10 @@ impl Renderer<'_> {
             1.0,
             t,
         );
+        // Multiplied over what is drawn already: on the paper it shows
+        // as before, and the hairlines of the objects beneath it stay in
+        // view (#6383).
+        paint.blend_mode = tiny_skia::BlendMode::Multiply;
         self.pixmap.fill_path(sk, &paint, FillRule::Winding, Transform::identity(), None);
         true
     }
@@ -11934,6 +11956,61 @@ mod tests {
         assert_eq!(pm.pixel(19, 86).unwrap().alpha(), 0);
     }
 
+    /// #6408: a text whose words have colours of their own casts its
+    /// drop shadow from all of its characters; only the first colour's
+    /// characters cast one.
+    #[test]
+    fn a_text_in_several_colours_casts_one_whole_shadow() {
+        tracedraw_core::document::text_outline::set(square_letters);
+        let mut a = tracedraw_core::TextSpan::new("a", "Any", 12.0);
+        a.fill = Some(Fill::Solid(Color::rgb8(255, 0, 0)));
+        let mut b = tracedraw_core::TextSpan::new("bcd", "Any", 12.0);
+        b.fill = Some(Fill::Solid(Color::rgb8(0, 0, 255)));
+        let mut t = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Text {
+                spans: vec![a, b],
+                origin: tracedraw_core::Point::ZERO,
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        t.transform = Affine::translate((10.0, 10.0));
+        t.fill = Fill::Solid(Color::BLACK);
+        t.stroke = None;
+        // Cast 40 mm up, clear of the letters, unblurred.
+        t.shadow = Some(tracedraw_core::Shadow {
+            opacity: 1.0,
+            blur: 0.0,
+            offset: tracedraw_core::geometry::Vec2::new(3.0, 40.0),
+            merge: tracedraw_core::live::MergeMode::Normal,
+            ..Default::default()
+        });
+        let (doc, page) = doc_with(vec![t]);
+        let opts = RenderOptions {
+            width: 100,
+            height: 100,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 100.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        let pm = render_page(&doc, page, &opts).unwrap();
+        // The letters at x 10, 20, 30, 40 mm (y 86 on screen); their
+        // shadows 3 mm right and 40 mm up, at y 46.
+        assert_eq!(px(&pm, 14, 86), (255, 0, 0));
+        assert_eq!(px(&pm, 44, 86), (0, 0, 255));
+        for x in [17, 27, 37, 47] {
+            assert!(pm.pixel(x, 46).unwrap().alpha() > 200, "a shadow under the letter at {x}");
+        }
+        assert_eq!(pm.pixel(22, 46).unwrap().alpha(), 0, "none between the letters");
+    }
+
     /// A further fill paints over the fill, a further outline over the
     /// outline.
     #[test]
@@ -13120,6 +13197,41 @@ mod tests {
                 .unwrap();
             assert!(darkest < 120, "a diagonal at {x}, {y}: {darkest}");
         }
+    }
+
+    /// #6383: in the Wireframe view a picture over other objects leaves
+    /// their hairlines in view; on the paper it looks as before.
+    #[test]
+    fn wireframe_pictures_leave_the_outlines_beneath_in_view() {
+        let mut photo = Pixmap::new(2, 2).unwrap();
+        photo.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        let png = photo.encode_png().unwrap();
+        let mut picture = Shape::new(
+            ShapeId(2),
+            ShapeKind::Bitmap {
+                rect: Rect::new(10.0, 10.0, 90.0, 90.0),
+                width_px: 2,
+                height_px: 2,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        picture.fill = Fill::None;
+        let beneath = rect(1, Rect::new(30.0, 30.0, 70.0, 70.0), Color::rgb8(255, 0, 0));
+        let opts = RenderOptions {
+            wireframe: true,
+            ..RenderOptions::default()
+        };
+        let (alone, page) = doc_with(vec![picture.clone()]);
+        let alone = render_page_image_with(&alone, page, 25.4, &opts).unwrap();
+        let (doc, page) = doc_with(vec![beneath, picture]);
+        let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
+        let pale = px(&alone, 50, 30).0;
+        // The hairline of the square's left side, beneath the picture.
+        let darkest = (28..=32).map(|x| px(&pm, x, 50).0).min().unwrap();
+        assert!(darkest + 60 < pale, "hairline beneath: {darkest} vs {pale}");
+        // Where nothing is beneath, the picture is as pale as alone.
+        assert_eq!(px(&pm, 50, 20), px(&alone, 50, 20));
     }
 
     #[test]
@@ -19529,11 +19641,18 @@ mod band_tests {
         // Every run hands over every row once, each band as the picture
         // has it.
         let check = |got: &[(u32, Pixmap)], picture: &Pixmap| {
-            assert!(
-                got.len() > cores.min(16),
-                "more bands than cores: {}",
-                got.len()
-            );
+            // More bands than cores while the 700 rows hold more bands of
+            // 64 rows than there are cores; on a machine with more cores
+            // than that (16 cores: 15 bands of 48 rows) there are fewer
+            // bands than cores, but still several (#6398).
+            assert!(got.len() > 1, "drawn in bands: {}", got.len());
+            if 700 / 64 > cores.min(16) {
+                assert!(
+                    got.len() > cores.min(16),
+                    "more bands than cores: {}",
+                    got.len()
+                );
+            }
             let mut covered = vec![0u8; 700];
             for (y0, rows) in got {
                 assert_eq!(rows.width(), 900);

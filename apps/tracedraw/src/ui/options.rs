@@ -2813,6 +2813,30 @@ fn snapping_page(app: &mut App, ui: &mut Ui) {
             "options.snap_to_guidelines",
             "options.snap_to_guidelines_tip",
         ));
+    // Guidelines pull from farther than objects (on at first).
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        ui.checkbox(
+            &mut app.settings.snap.guides_farther,
+            tr("options.guides_farther"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.guides_farther",
+            "options.guides_farther_tip",
+        ));
+        ui.add_enabled_ui(app.settings.snap.guides_farther, |ui| {
+            ui.add_sized(
+                [70.0, 22.0],
+                crate::ui::field::NumField::new(&mut app.settings.snap.guides_threshold_px)
+                    .range(1.0..=100.0),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.guides_farther",
+                "options.guides_farther_tip",
+            ));
+            ui.label(tr("options.pixels"));
+        });
+    });
     ui.checkbox(&mut app.snap.grid, tr("options.snap_to_grid"))
         .rich_tip(crate::ui::tips::pair(
             "options.snap_to_grid",
@@ -5691,10 +5715,11 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
             // Each key on its row, deleted on its own (#822).
             for k in &keys {
                 ui.horizontal(|ui| {
+                    let label = crate::shortcuts::display(k.clone());
                     if custom {
-                        ui.label(k);
+                        ui.label(label);
                     } else {
-                        ui.label(format!("{k}  ({})", tr("options.built_in")));
+                        ui.label(format!("{label}  ({})", tr("options.built_in")));
                     }
                     if ui
                         .small_button(tr("options.delete"))
@@ -5768,10 +5793,11 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
     }
     // Keys another command has wait for an answer (#4974).
     if let Some((id, keys, others)) = app.shortcut_editor.pending.clone() {
+        let label = crate::shortcuts::display(keys.clone());
         ui.label(
             egui::RichText::new(trf(
                 "options.shortcut_in_use",
-                &[("keys", &keys), ("others", &others)],
+                &[("keys", &label), ("others", &others)],
             ))
             .color(Tokens::ACCENT),
         );
@@ -8745,11 +8771,11 @@ mod tests {
         crate::ui::menus::invoke::set_bindings(&[]);
         assert_eq!(
             crate::ui::menus::invoke::shown_shortcut("menu.object.convert_to_curves", "Ctrl+Q"),
-            "Alt+Shift+C"
+            "Shift+Option+C"
         );
         assert_eq!(
             crate::ui::menus::invoke::shown_shortcut("menu.file.exit", "Alt+F4"),
-            "Ctrl+Q"
+            "Cmd+Q"
         );
         // An alternative is no key of the other systems' either.
         for (k, alt) in MAC_KEYS {

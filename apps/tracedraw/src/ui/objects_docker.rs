@@ -101,6 +101,9 @@ struct Actions {
     /// took most of a second a frame.
     selected: std::collections::HashSet<ShapeId>,
     layer_drop_rows: Vec<(LayerId, Rect)>,
+    /// The Guides rows (a page's, the master page's with `None`): object
+    /// rows let go on one go to its guides layer (#5810).
+    guides_drop_rows: Vec<(Option<PageId>, Rect)>,
     /// Layer reorder targets, including layers that cannot take objects.
     layer_reorder_rows: Vec<(LayerId, Rect)>,
     collapse: Option<LayerId>,
@@ -2237,6 +2240,7 @@ fn guides_row(
     } else {
         tr("docker.guides")
     };
+    act.guides_drop_rows.push((page, rect));
     let resp = resp.rich_tip_with(|| format!("{label}\n{}", tr(desc)));
     if resp.clicked() {
         act.guides_master = Some(master);
@@ -4895,6 +4899,7 @@ fn drag_rows(
     rows: &[(ShapeId, Rect)],
     layers: &[(LayerId, Rect)],
     reorder_layers: &[(LayerId, Rect)],
+    guides_rows: &[(Option<PageId>, Rect)],
 ) -> Option<(ShapeId, Pos2, Option<PageId>)> {
     #[cfg(test)]
     ui.ctx().data_mut(|d| {
@@ -5012,6 +5017,40 @@ fn drag_rows(
             .find(|(_, r)| r.contains(p))
             .map(|(l, r)| (RowDrop::Layer(*l), r.bottom(), *r))
     });
+    // Over a Guides row: the objects go to its guides layer and become
+    // guidelines (#5810); the row is framed in the guideline blue.
+    let guides_target = if target.is_none() {
+        pos.and_then(|p| guides_rows.iter().find(|(_, r)| r.contains(p)).copied())
+    } else {
+        None
+    };
+    if let Some((page, r)) = guides_target {
+        if down {
+            ui.painter().rect_stroke(
+                r.shrink(1.0),
+                2.0,
+                Stroke::new(1.5, GUIDE_BLUE),
+                egui::StrokeKind::Inside,
+            );
+            return None;
+        }
+        ui.ctx().data_mut(|d| {
+            d.remove::<RowDrag>(id);
+            d.remove::<Pos2>(pos_id);
+            d.remove::<(ShapeId, Pos2, Option<PageId>)>(hold_id);
+        });
+        if released {
+            if hold_menu.is_some() {
+                return hold_menu;
+            }
+            if app.clip_frame_edit.is_none() && !app.doc().ancestors(dragged).is_empty() {
+                select_clip_content(app, dragged);
+            }
+            let ids = dragged_objects(app, dragged);
+            app.move_to_guides_layer(&ids, page);
+        }
+        return None;
+    }
     if down {
         match target {
             // Into a group or a PowerClip: its row is framed.
@@ -5099,6 +5138,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
         &act.object_rows,
         &act.layer_drop_rows,
         &act.layer_reorder_rows,
+        &act.guides_drop_rows,
     ) {
         act.goto = act.goto.or(page);
         act.object_menu = Some((id, pos));

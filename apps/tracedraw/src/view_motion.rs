@@ -385,6 +385,44 @@ impl App {
         self.pan_inertia.track(delta, dt, now);
     }
 
+    /// A middle-button drag pans the view by every bit the pointer went:
+    /// from the press (not from where the drag began, a few pixels on)
+    /// to the release, also when the last move comes in the frame of the
+    /// release (#6394). True on the frames of the drag.
+    pub fn middle_pan(&mut self, response: &egui::Response) -> bool {
+        let dragging = response.dragged_by(egui::PointerButton::Middle);
+        let stopped = response.drag_stopped_by(egui::PointerButton::Middle);
+        if !dragging && !stopped {
+            self.middle_pan_at = None;
+            return false;
+        }
+        let (origin, latest, release) = response.ctx.input(|i| {
+            let release = i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Middle,
+                    pressed: false,
+                    ..
+                } => Some(*pos),
+                _ => None,
+            });
+            (i.pointer.press_origin(), i.pointer.latest_pos(), release)
+        });
+        if self.middle_pan_at.is_none() && response.drag_started_by(egui::PointerButton::Middle) {
+            self.middle_pan_at = origin;
+        }
+        let now = if stopped { release.or(latest) } else { latest };
+        let delta = match (self.middle_pan_at, now) {
+            (Some(at), Some(now)) => now - at,
+            _ => response.drag_delta(),
+        };
+        if delta != Vec2::ZERO {
+            self.pan_drag(delta, &response.ctx);
+        }
+        self.middle_pan_at = if stopped { None } else { now };
+        true
+    }
+
     /// Once a frame: the slide after a flick goes on (Options > Tools >
     /// Zoom/Pan > Pan inertia); a press or a wheel turn ends it.
     pub fn pan_inertia_tick(&mut self, ctx: &egui::Context) {

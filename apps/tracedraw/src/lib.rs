@@ -420,6 +420,8 @@ mod web;
 mod web_page;
 #[cfg(windows)]
 mod win_clipboard;
+#[cfg(windows)]
+mod win_file_open;
 mod window_buttons;
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod x11_clipboard;
