@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: right-click on a toolbox button, Customize: the list now starts with that button's Properties and, for a tool, Tool Options..., which opens the tool's page of the Options (#6413).
+
 ## 0.61.0 (2026-12-15)
 
 - Fix: Find Functions (Ctrl+Shift+P): the list always shows its full height again; after a search with only a few matches it could stay cut to one or two rows. The corner under the list makes the box bigger or smaller and the size is kept; a double-click on it gives back the usual size.
