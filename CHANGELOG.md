@@ -11,6 +11,7 @@ full, row-by-row status.
 - Fix: a middle-button drag whose press, moves and release arrive at once (posted back to back, or in one slow frame) pans the page from the press to the release; the whole drag was dropped (#6438).
 - Fix: Missing Fonts opened again for another drawing with the same missing family shows the font chosen for the session, and OK as it is keeps it; it went back to the automatic font while the list still showed the chosen one (#6441).
 - Fix: Options > Text > Spelling, underline in every text: the underlines follow the words at once when a font chosen for a missing family lays them out anew; they stayed at the old places until the text was edited (#6442).
+- Fix: Scripts: ShapeRange.ReplaceText on a range holding a group replaces in the texts inside it; they were skipped (#6439).
 
 ## 0.61.0 (2026-12-15)
 
