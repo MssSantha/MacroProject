@@ -813,6 +813,11 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     });
     if ui.rect_contains_pointer(out.inner_rect) {
         app.objects_hover_frame = Some(ui.ctx().cumulative_frame_nr());
+        // A click in the list gives it the arrow keys, when Options asks
+        // (#6239); a click on the drawing takes them back.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            app.objects_panel_focus = true;
+        }
     }
     // Ctrl+wheel over the list makes the thumbnails larger or smaller, a
     // step a notch on the desktop and in the browser alike (#1406).

@@ -416,6 +416,36 @@ pub fn wire_layer_colors() -> bool {
     WIRE_LAYER_COLORS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static SIMPLE_WIREFRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Options > Display > "Simple wireframe" (#6180): Wireframe draws only
+/// the objects a blend, contour or extrusion is made from, not the steps
+/// or the body the effect adds. Off at first.
+pub fn set_simple_wireframe(on: bool) {
+    SIMPLE_WIREFRAME.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether Wireframe leaves out what blends, contours and extrusions add
+/// (#6180).
+pub fn simple_wireframe() -> bool {
+    SIMPLE_WIREFRAME.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the objects `shape`'s effects add are left out: in a simple
+/// wireframe (`wireframe` and `simple`), the steps of a blend or contour
+/// and the body of an extrusion (#6180).
+fn leaves_steps_out(wireframe: bool, simple: bool, shape: &Shape) -> bool {
+    use tracedraw_core::live::Effect;
+    wireframe
+        && simple
+        && shape.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::Blend { .. } | Effect::Contour { .. } | Effect::Extrude { .. }
+        )
+        })
+}
+
 /// Runs bitmap effects over straight (not premultiplied) RGBA pixels of
 /// `width` x `height`, in place. The renderer has no bitmap effects of its
 /// own: the application that has them registers this for the Bitmap
@@ -3064,7 +3094,9 @@ impl Renderer<'_> {
             if self.flags.complex_effects && !self.flags.wireframe && shape.opacity > 0.0 {
                 self.draw_outer_shadows(shape, &ev.main, parent);
             }
-            for b in &ev.below {
+            // Simple wireframe: the steps and bodies stay out (#6180).
+            let simple = leaves_steps_out(self.flags.wireframe, simple_wireframe(), shape);
+            for b in ev.below.iter().filter(|_| !simple) {
                 let mut b = b.clone();
                 b.effects.clear();
                 if whole {
@@ -3206,7 +3238,28 @@ impl Renderer<'_> {
                     self.draw_inner_shadow(&lit, parent, ish);
                 }
             }
-            for a in &ev.above {
+            // Simple wireframe: a blend's end object that lives in the
+            // effect is still drawn, alone (#6180).
+            let ends: Vec<Shape> = if simple {
+                shape
+                    .effects
+                    .iter()
+                    .filter_map(|e| match e {
+                        tracedraw_core::live::Effect::Blend {
+                            end, end_id: None, ..
+                        } => Some((**end).clone()),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for mut e in ends {
+                e.effects.clear();
+                e.shadow = None;
+                self.draw_shape(&e, parent);
+            }
+            for a in ev.above.iter().filter(|_| !simple) {
                 let mut a = a.clone();
                 // A mirrored copy keeps its transparency or lens (#2121).
                 a.effects.retain(|e| {
@@ -20451,5 +20504,46 @@ mod holo_tests {
         let pm = render_page_whole(&doc, page, &opts, None).expect("render");
         assert_eq!(PATHS_DRAWN.with(|n| n.get()), 1);
         assert!(pm.pixels().iter().any(|p| p.alpha() > 0 && p.alpha() < 255));
+    }
+}
+
+#[cfg(test)]
+mod simple_wireframe_tests {
+    use super::*;
+
+    /// Simple wireframe (#6180) leaves out what a contour, blend or
+    /// extrusion adds, only in Wireframe and only when asked; other
+    /// effects keep what they draw.
+    #[test]
+    fn simple_wireframe_leaves_out_only_the_steps() {
+        let mut s = Shape::new(
+            ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        assert!(!leaves_steps_out(true, true, &s), "no effect");
+        s.effects.push(tracedraw_core::live::Effect::Feather { radius: 1.0 });
+        assert!(!leaves_steps_out(true, true, &s), "a feather is no step");
+        s.effects.push(tracedraw_core::live::Effect::Contour {
+            steps: 2,
+            offset: 1.0,
+            outside: true,
+            to_center: false,
+            both: false,
+            fill_to: Color::WHITE,
+            outline_to: None,
+            fill_end_to: None,
+            color_blend: 0,
+            corners: None,
+            accel_objects: 0.0,
+            accel_colors: 0.0,
+        });
+        assert!(leaves_steps_out(true, true, &s));
+        assert!(!leaves_steps_out(true, false, &s), "the option is off at first");
+        assert!(!leaves_steps_out(false, true, &s), "only in Wireframe");
+        assert!(!simple_wireframe(), "off at first");
     }
 }
