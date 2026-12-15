@@ -36291,3 +36291,104 @@ fn the_clip_bar_fits_the_contents_of_several_frames() {
     assert!((ia.width() - 40.0).abs() < 1e-6 && (ia.center().x - 100.0).abs() < 1e-6, "{ia:?}");
     assert!((ib.height() - 20.0).abs() < 1e-6 && (ib.center().x - 170.0).abs() < 1e-6, "{ib:?}");
 }
+
+/// Options > Tools > 3-Point Curve > Chord by two clicks (#6287): a click
+/// starts the chord, a second one ends it and the third bends the curve.
+/// Off, as at first, a click alone draws nothing.
+#[test]
+fn the_three_point_curve_can_take_three_clicks_when_asked() {
+    let (ctx, mut app, first) = setup();
+    app.select(vec![first]);
+    app.delete_selection();
+    app.set_tool(Tool::ThreePointCurve);
+    let before = shape_count(&app);
+    let (a, b, c) = (
+        Point::new(100.0, 150.0),
+        Point::new(140.0, 150.0),
+        Point::new(120.0, 160.0),
+    );
+    let to = |app: &App, p: Point| app.view.to_screen(p);
+    // Off: a click starts nothing.
+    let sa = to(&app, a);
+    click_at(&ctx, &mut app, sa, Modifiers::NONE);
+    assert!(app.three_point_first.is_none());
+    assert!(app.three_point_base.is_none());
+    assert_eq!(shape_count(&app), before);
+    // On: three clicks make the curve.
+    app.settings.curves.three_point_clicks = true;
+    click_at(&ctx, &mut app, sa, Modifiers::NONE);
+    assert!(app.three_point_first.is_some(), "the chord waits for its end");
+    let sb = to(&app, b);
+    click_at(&ctx, &mut app, sb, Modifiers::NONE);
+    let (p, q) = app.three_point_base.expect("the chord waits for the bend");
+    assert!((p - a).hypot() < 0.5 && (q - b).hypot() < 0.5, "{p:?} {q:?}");
+    let sc = to(&app, c);
+    click_at(&ctx, &mut app, sc, Modifiers::NONE);
+    assert_eq!(shape_count(&app), before + 1, "one curve drawn");
+    assert!(app.three_point_base.is_none() && app.three_point_first.is_none());
+    let id = *app.selection.first().expect("the curve");
+    let r = bounds(&app, id);
+    assert!((r.x0 - 100.0).abs() < 0.5 && (r.x1 - 140.0).abs() < 0.5, "{r:?}");
+    assert!(r.y1 > 152.0, "bent toward the third click: {r:?}");
+    // A drag still draws the chord with the option on.
+    let (d, f) = (Point::new(100.0, 200.0), Point::new(140.0, 200.0));
+    let (sd, sf) = (to(&app, d), to(&app, f));
+    drag(&ctx, &mut app, sd, sf, Modifiers::NONE, Vec::new());
+    assert!(app.three_point_base.is_some());
+}
+
+/// With Options > General "Recent documents as large thumbnails" the
+/// Welcome Screen lays the recent documents out as tiles side by side,
+/// each with its x and opening on a click; off (the default) they stay
+/// the list, one under the other (D#5496).
+#[test]
+fn recent_documents_can_show_as_large_thumbnails() {
+    use crate::ui::welcome::{recent_row_id, remove_recent_id};
+    let (ctx, mut app, _) = setup();
+    let dir = std::env::temp_dir().join(format!("td-recent-tiles-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let paths: Vec<std::path::PathBuf> = ["a", "b"]
+        .iter()
+        .map(|n| dir.join(format!("{n}.tdraw")))
+        .collect();
+    for p in &paths {
+        tracedraw_io::save_native(app.doc(), p).expect("save");
+    }
+    app.settings.recent_files = paths.clone();
+    app.show_welcome = true;
+    let rows = |ctx: &egui::Context, app: &mut App| {
+        frame(ctx, app, Vec::new(), Modifiers::NONE);
+        frame(ctx, app, Vec::new(), Modifiers::NONE);
+        paths
+            .iter()
+            .map(|p| ctx.read_response(recent_row_id(p)).expect("row").rect)
+            .collect::<Vec<_>>()
+    };
+    let list = rows(&ctx, &mut app);
+    assert!(list[1].top() >= list[0].bottom() - 0.5, "{list:?}");
+    app.settings.recent_as_tiles = true;
+    let tiles = rows(&ctx, &mut app);
+    assert!(
+        (tiles[0].top() - tiles[1].top()).abs() < 0.5 && tiles[1].left() > tiles[0].right() - 0.5,
+        "{tiles:?}"
+    );
+    assert!(tiles[0].height() > list[0].height() * 2.0, "{tiles:?}");
+    // The x shows on the tile while the pointer is on it.
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(tiles[1].center())],
+        Modifiers::NONE,
+    );
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let x = ctx
+        .read_response(remove_recent_id(&paths[1]))
+        .expect("the x")
+        .rect;
+    assert!(tiles[1].contains(x.center()), "{x:?} {:?}", tiles[1]);
+    // A click on the first tile opens it.
+    click_at(&ctx, &mut app, tiles[0].center(), Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert_eq!(app.file.as_deref(), Some(paths[0].as_path()));
+    let _ = std::fs::remove_dir_all(&dir);
+}

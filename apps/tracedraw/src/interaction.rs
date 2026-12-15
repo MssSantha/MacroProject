@@ -1880,7 +1880,8 @@ impl App {
         // (#5774): Shift holds the segment level, upright or diagonal;
         // the constrain key steps the angle once a base line exists.
         let base = self.curve.as_ref().is_some_and(|c| c.nodes.len() >= 2)
-            || self.three_point_base.is_some();
+            || self.three_point_base.is_some()
+            || self.three_point_first.is_some();
         let stepped =
             c.constrain_key != crate::prefs::ConstrainKey::Shift && c.constrain_key.held(mods) && base;
         let straight = mods.shift && !stepped;
@@ -2722,6 +2723,7 @@ impl App {
         if self.tool.resizes_by_handles()
             && matches!(self.drag, Drag::None)
             && self.three_point_base.is_none()
+            && self.three_point_first.is_none()
             && !self.rotate_mode
         {
             if let Some(h) = self.handle_at(screen) {
@@ -3079,6 +3081,17 @@ impl App {
     }
 
     fn pick_input(&mut self, response: &Response, p: Point, screen: egui::Pos2, mods: Modifiers) {
+        // Options > Tools > Table (#6359): a click on a table's row or
+        // column pointer, just outside its left or top edge, selects the
+        // row or column with the Table tool.
+        if response.clicked_by(PointerButton::Primary) && self.handle_at(screen).is_none() {
+            if let Some((id, h)) = self.any_table_header_at(p) {
+                self.set_tool(crate::tools::Tool::Table);
+                self.select(vec![id]);
+                self.table_header_select(id, h, mods.shift);
+                return;
+            }
+        }
         // Ctrl+click on a table chooses the cell under the pointer, and
         // with a cell chosen Shift+click adds another; any other click
         // lets the cells go (#2434).
@@ -4144,6 +4157,15 @@ impl App {
 
     fn box_input(&mut self, response: &Response, p: Point, mods: Modifiers) {
         let p = self.snap_point(p);
+        // Options > Tools > Type measures (#6290): a click leaves the
+        // corner a typed size starts from.
+        if self.settings.type_measures
+            && matches!(self.tool, Tool::Rectangle | Tool::Ellipse)
+            && response.clicked_by(PointerButton::Primary)
+        {
+            self.measure_anchor = Some(p);
+            self.typed_measure.clear();
+        }
         let mut boxing = matches!(self.drag, Drag::Box { .. });
         // A middle press while the left button is held starts a new egui
         // drag too; that is a pan, not a new shape (#1923).
@@ -4243,7 +4265,41 @@ impl App {
             }
             return;
         }
+        // Options > Tools > 3-Point Curve > Chord by two clicks (#6287):
+        // a click starts the chord, the next one ends it, and the third
+        // click (above) bends the curve. A drag still draws the chord.
+        if self.tool == Tool::ThreePointCurve
+            && self.settings.curves.three_point_clicks
+            && response.clicked_by(PointerButton::Primary)
+        {
+            match self.three_point_first.take() {
+                None => {
+                    let keep = self.on_join_end(p)
+                        || (self.settings.curves.three_point_join_any_end
+                            && self.join_candidate().is_some());
+                    if !keep {
+                        self.select(Vec::new());
+                    }
+                    self.three_point_first = Some(p);
+                }
+                Some(a) => {
+                    let b = if constrain {
+                        constrain_from(a, p, step)
+                    } else {
+                        p
+                    };
+                    if (b - a).hypot() > 0.05 {
+                        self.three_point_base = Some((a, b));
+                    } else {
+                        // A second click on the first: still waiting.
+                        self.three_point_first = Some(a);
+                    }
+                }
+            }
+            return;
+        }
         if response.drag_started_by(PointerButton::Primary) {
+            self.three_point_first = None;
             // A chord starting on an end node of the selected curve goes
             // on from it (the curve stays selected for the join); else
             // the selection is dropped, as a new object is about to be
@@ -6040,6 +6096,16 @@ impl App {
         // The pen's pressure, which the raw input hook read from this
         // frame's touch events, before the tools see the pointer (#850).
         self.pen_pressure = crate::pen::pressure(ctx);
+        // A press on the drawing takes the arrow keys back from the
+        // Objects panel (#6239).
+        if self.objects_panel_focus
+            && ctx.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| self.canvas_rect.contains(p))
+            })
+        {
+            self.objects_panel_focus = false;
+        }
         // Releases still end a paste while a menu, dialog or field owns
         // the keyboard, so they cannot suppress a later drawing paste.
         let pasted_without_text =
@@ -6148,6 +6214,11 @@ impl App {
         // while a text is being edited (#342).
         if ctx.egui_wants_keyboard_input() {
             return;
+        }
+        // Measures typed while a shape or line is drawn (#6290): before
+        // the keys pick tools or nudge.
+        if !dialog_open && self.text_edit.is_none() {
+            self.measure_keys(ctx);
         }
         // An align or distribute key pressed right after a click, both
         // in this frame: the click (Shift+click adding an object) is
@@ -7283,6 +7354,33 @@ impl App {
                 }
             }
         }
+        // Options > Edit: with the Objects panel clicked last, Up and Down
+        // move the selection to the row above or below, Ctrl+Up and
+        // Ctrl+Down move the object up or down the stack (#6239). The
+        // arrows nudge again once the drawing is clicked.
+        let presses: Vec<(Key, Modifiers)> = if self.objects_panel_arrows() {
+            let mut rest = Vec::new();
+            for (key, mods) in presses {
+                let up = match key {
+                    Key::ArrowUp => true,
+                    Key::ArrowDown => false,
+                    _ => {
+                        rest.push((key, mods));
+                        continue;
+                    }
+                };
+                if mods.matches_exact(Modifiers::NONE) {
+                    self.select_neighbour_row(up);
+                } else if mods.matches_exact(Modifiers::COMMAND) {
+                    self.order(if up { 1 } else { 2 });
+                } else {
+                    rest.push((key, mods));
+                }
+            }
+            rest
+        } else {
+            presses
+        };
         // Arrow nudge: plain, Shift super nudge, Ctrl micro nudge
         // (Document Setup > Rulers).
         let mut d = Vec2::ZERO;
@@ -8133,5 +8231,49 @@ mod tool_key_tests {
         let h = from + Vec2::new(pitch * 3.4, 0.0);
         let r = app.grid_along_line(from, h);
         assert!(geom.on_line(r.x, true) && (r.y - from.y).abs() < 1e-9);
+    }
+}
+
+impl App {
+    /// The arrow keys go to the Objects panel's rows (#6239): the option
+    /// is on, the panel was clicked after the drawing, and something is
+    /// selected.
+    pub(crate) fn objects_panel_arrows(&self) -> bool {
+        self.settings.objects_arrow_keys && self.objects_panel_focus && !self.selection.is_empty()
+    }
+
+    /// Up (`up`) or Down in the Objects panel (#6239): the object in the
+    /// row above or below the selected one among the objects beside it
+    /// (the same layer or group), the panel listing the front object
+    /// first. At the top or bottom of the list the selection stays.
+    pub(crate) fn select_neighbour_row(&mut self, up: bool) {
+        let Some(&id) = self.selection.last() else {
+            return;
+        };
+        fn list_of(shapes: &[tracedraw_core::document::Shape], id: ShapeId) -> Option<Vec<ShapeId>> {
+            if shapes.iter().any(|s| s.id == id) {
+                return Some(shapes.iter().map(|s| s.id).collect());
+            }
+            shapes.iter().find_map(|s| match &s.kind {
+                ShapeKind::Group { children } => list_of(children, id),
+                _ => None,
+            })
+        }
+        let Some(list) = self
+            .doc()
+            .all_layers()
+            .find_map(|l| list_of(&l.shapes, id))
+        else {
+            return;
+        };
+        let Some(i) = list.iter().position(|s| *s == id) else {
+            return;
+        };
+        // The panel lists the front object (the last in the list) first.
+        let next = if up { i.checked_add(1) } else { i.checked_sub(1) };
+        if let Some(&n) = next.and_then(|n| list.get(n)) {
+            self.select(vec![n]);
+            crate::ui::objects_docker::reveal_selection(self);
+        }
     }
 }

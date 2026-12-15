@@ -542,6 +542,7 @@ impl App {
     pub fn drawing_under_way(&self) -> bool {
         self.curve.as_ref().is_some_and(|c| !c.nodes.is_empty())
             || self.three_point_base.is_some()
+            || self.three_point_first.is_some()
             || !self.dimension_points.is_empty()
             || !matches!(self.drag, crate::app::Drag::None)
     }

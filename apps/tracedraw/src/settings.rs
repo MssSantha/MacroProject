@@ -342,6 +342,10 @@ pub struct Settings {
     /// File > Open Recent the first 10.
     #[serde(default = "default_recent_documents")]
     pub recent_documents: usize,
+    /// Options > General: the Welcome Screen shows the recent documents
+    /// as large thumbnails in a grid instead of the list. Off by default.
+    #[serde(default)]
+    pub recent_as_tiles: bool,
     pub workspace: String,
     /// Window > Workspace > Simple Interface: the menus and the toolbox
     /// leave out the specialist commands and tools (#4569, ui/simple.rs).
@@ -880,6 +884,11 @@ pub struct Settings {
     /// first: all black.
     #[serde(default)]
     pub wire_layer_colors: bool,
+    /// Options > Display: Wireframe shows only the objects a blend,
+    /// contour or extrusion is made from, without its steps or body
+    /// (#6180). Off at first: everything as outlines.
+    #[serde(default)]
+    pub simple_wireframe: bool,
     /// Guidelines panel: the types side by side and every guideline
     /// listed under a heading for its type (#5838). Off at first: a list
     /// of types, and the guidelines of the type chosen.
@@ -979,6 +988,11 @@ pub struct Settings {
     /// the window (#4239). Off at first.
     #[serde(default)]
     pub preview_fit_page: bool,
+    /// Options > Display > Full-screen preview: dragging with the middle
+    /// button moves the drawing in the full-screen preview (F9), as it
+    /// does in the window (#6273). Off at first: any click closes it.
+    #[serde(default)]
+    pub preview_middle_pan: bool,
     /// Document Setup > Layout > Margins: the four page margins linked,
     /// so changing one sets all four to it (#4030).
     #[serde(default)]
@@ -1178,6 +1192,16 @@ pub struct Settings {
     /// default): live fills belong to the group of their lines.
     #[serde(default)]
     pub live_fills_as_objects: bool,
+    /// Options > Edit: Break Apart of a rectangle's or ellipse's contour
+    /// gives rectangles and ellipses, which turn into curves only with
+    /// Convert to Curves (#6331). Off at first: the steps are curves.
+    #[serde(default)]
+    pub contour_keep_shapes: bool,
+    /// Options > Text: the dashed edge of a paragraph frame put inside a
+    /// shape follows the shape's outline instead of its box (#6381).
+    /// Off at first: the box.
+    #[serde(default)]
+    pub frame_follows_shape: bool,
     /// Options > Edit: Text > Fit Text to Path groups the text with its
     /// path, so they move, turn and scale together (#4826); Ctrl+click
     /// still reaches the text, whose path bar works in the group. Off by
@@ -1324,6 +1348,23 @@ pub struct Settings {
     /// Off at first.
     #[serde(default)]
     pub table_style_many: bool,
+    /// Options > Edit: the row and column arrows just outside a table's
+    /// left and top edges work on any table, selected or not, with the
+    /// Table tool and the Pick tool; a click selects the row or column
+    /// (#6359). Off at first: only the selected table, Table tool.
+    #[serde(default)]
+    pub table_arrows_any: bool,
+    /// Options > Edit: after a click in the Objects panel, Up and Down
+    /// select the row above or below and Ctrl+Up and Ctrl+Down move the
+    /// object up or down the stack, until the drawing is clicked (#6239).
+    /// Off at first: the arrows always nudge the selection.
+    #[serde(default)]
+    pub objects_arrow_keys: bool,
+    /// Options > Tools: sizes and lengths typed while a rectangle,
+    /// ellipse or line is drawn, Enter making it that size (#6290). Off
+    /// at first: the keys do what they always did.
+    #[serde(default)]
+    pub type_measures: bool,
     /// Options > Edit: Combine keeps texts as text also when they are
     /// sized apart or carry the same effects (#5574). Off at first.
     #[serde(default)]
@@ -1838,6 +1879,14 @@ pub struct Settings {
     /// The settings saved in a bitmap effect's dialog, by effect (#1129).
     #[serde(default)]
     pub fx_presets: Vec<crate::ui::effect_dialog::FxPreset>,
+    /// Options > Edit > Effect dialogs open with the last settings
+    /// (#6104): a bitmap effect's dialog opens with the settings it was
+    /// last given with OK, kept below by effect. Off at first: each
+    /// dialog opens with the effect's defaults.
+    #[serde(default)]
+    pub fx_remember_last: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fx_last: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f64>>,
     /// The bitmap effect dialogs show their settings alone, the effect
     /// seen on the drawing instead of in Before and After panes (#2799).
     #[serde(default)]
@@ -3623,6 +3672,7 @@ impl Default for Settings {
             saved_palettes: Vec::new(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
+            recent_as_tiles: false,
             workspace: "default".into(),
             custom_workspace: None,
             custom_workspace_on: false,
@@ -3700,6 +3750,7 @@ impl Default for Settings {
             transform_outline_over_objects: true,
             clip_contents_outline: false,
             wire_layer_colors: false,
+            simple_wireframe: false,
             guides_grouped: false,
             progress_every_file: false,
             close_quit_keys: false,
@@ -3721,6 +3772,7 @@ impl Default for Settings {
             bleed_above: false,
             preview_background: default_preview_background(),
             preview_fit_page: false,
+            preview_middle_pan: false,
             preview_background_custom: false,
             page_margins_linked: false,
             page_look: PageLook::default(),
@@ -3766,6 +3818,8 @@ impl Default for Settings {
             new_miter_limit: default_new_miter_limit(),
             trim_last_cuts: false,
             options_advanced: false,
+            contour_keep_shapes: false,
+            frame_follows_shape: false,
             live_fills_as_objects: false,
             group_text_on_path: false,
             opentype_near_selection: false,
@@ -3795,6 +3849,9 @@ impl Default for Settings {
             butt_shapes: false,
             watch_fonts: false,
             table_style_many: false,
+            table_arrows_any: false,
+            objects_arrow_keys: false,
+            type_measures: false,
             combine_text_loose: false,
             paste_equations: false,
             upscale_simple: false,
@@ -3981,6 +4038,8 @@ impl Default for Settings {
             sprayer_presets: Vec::new(),
             outline_presets: Vec::new(),
             fx_presets: Vec::new(),
+            fx_remember_last: false,
+            fx_last: std::collections::BTreeMap::new(),
             fx_settings_only: false,
             fx_blur_previews: false,
             resample_last: None,

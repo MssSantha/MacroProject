@@ -800,6 +800,7 @@ mod tests {
             ("cs", include_str!("../../lang/cs.toml")),
             ("lo", include_str!("../../lang/lo.toml")),
             ("ko", include_str!("../../lang/ko.toml")),
+            ("hu", include_str!("../../lang/hu.toml")),
         ] {
             let translations = crate::i18n::parse(source);
             for key in [
