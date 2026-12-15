@@ -595,6 +595,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     {
                         print_one = true;
                     }
+                    // A print on its way says so here, beside the buttons
+                    // that sent it, with how far it is (#6479): nothing in
+                    // the preview showed a click on Print had done
+                    // anything, so it was clicked again.
+                    if app.print_job.is_some() || !app.print_jobs_before.is_empty() {
+                        ui.spinner();
+                        ui.label(&app.status);
+                    }
                     ui.separator();
                     // With separations, each plate of a sheet is a page of
                     // its own after the sheet, as it prints (#2379).
@@ -2920,6 +2928,47 @@ mod tests {
         assert!(all_pages.x < 330.0 && all_pages.y > printer.y + 15.0);
         assert!(at(&tr("print.collate")).is_some());
         assert!(at(&tr("print.printer")).is_some_and(|p| p.y < all_pages.y));
+    }
+
+    /// A print on its way says so beside the Print buttons, with how far
+    /// it is, and stops saying so once it is out (#6479): before, the
+    /// preview showed nothing after a click on Print.
+    #[test]
+    fn a_print_on_its_way_says_so_in_the_preview() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.print_preview = Some(PrintPreview::new(PrintState::default()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.print_job = Some(rx);
+        app.status = "Sending sheet 1 of 3".into();
+        let shown = |app: &mut App| -> bool {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| show(app, ui),
+            );
+            out.textures_delta.clear();
+            fn walk(s: &egui::Shape, found: &mut bool) {
+                match s {
+                    egui::Shape::Text(t) => *found |= t.galley.text() == "Sending sheet 1 of 3",
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+                    _ => {}
+                }
+            }
+            let mut found = false;
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
+            found
+        };
+        assert!(shown(&mut app), "the print on its way is told");
+        tx.send(Ok("Printed".into())).expect("sent");
+        app.poll_print_job();
+        app.status = "Sending sheet 1 of 3".into();
+        assert!(!shown(&mut app), "not once it is out");
     }
 
     /// Transform's corner handles keep the page's proportions: both
