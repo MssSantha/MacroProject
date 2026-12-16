@@ -528,7 +528,7 @@ impl App {
                 self.sample_color_with(p, shift, &mut decode)
             };
             let reading = c.map(|c| {
-                let name = self.color_name(c);
+                let name = crate::color_names::shown(&self.color_name(c), c).into_owned();
                 reading_of(c, name, self.doc().metadata.primary_color_mode)
             });
             self.eyedropper_hover.picture = cache;

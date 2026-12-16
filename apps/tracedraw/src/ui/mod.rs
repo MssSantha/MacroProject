@@ -401,6 +401,7 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
+    crate::color_names::set_translated(app.settings.color_names_translated);
     // The thank-you for the stars on GitHub, replayed from Help > About,
     // takes this frame's keys and clicks while it plays.
     stars_show::begin(ui.ctx());

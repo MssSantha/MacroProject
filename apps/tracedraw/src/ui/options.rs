@@ -2505,6 +2505,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.drag_selected_text_tip",
         ));
         ui.checkbox(
+            &mut app.settings.color_names_translated,
+            tr("options.color_names_translated"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.color_names_translated",
+            "options.color_names_translated_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.alt_arrows_scroll_typing,
             tr("options.alt_arrows_scroll_typing"),
         )

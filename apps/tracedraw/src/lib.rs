@@ -292,6 +292,7 @@ mod script_filters;
 mod scale_known;
 mod table_shapes;
 mod clip_copy;
+mod color_names;
 mod effect_drag_preview;
 mod scripting;
 mod segment_delete;
