@@ -4554,9 +4554,11 @@ dependencies = [
 name = "tracedraw-cdr"
 version = "0.61.0"
 dependencies = [
+ "crc32fast",
  "encoding_rs",
  "flate2",
  "log",
+ "memchr",
  "serde",
  "serde_json",
  "tiny-skia",
@@ -4571,6 +4573,7 @@ dependencies = [
 name = "tracedraw-cdr-format"
 version = "0.61.0"
 dependencies = [
+ "bytes",
  "flate2",
  "log",
  "thiserror 2.0.21",
@@ -4617,6 +4620,7 @@ version = "0.61.0"
 dependencies = [
  "aes 0.8.4",
  "base64 0.22.1",
+ "bytes",
  "cbc 0.1.2",
  "cfb",
  "encoding_rs",
@@ -4628,7 +4632,9 @@ dependencies = [
  "kurbo",
  "lopdf",
  "md-5 0.10.6",
+ "memmap2",
  "roxmltree 0.21.1",
+ "rustix 1.1.5",
  "sha2 0.10.9",
  "simplecss",
  "subsetter",
@@ -4642,6 +4648,7 @@ dependencies = [
  "unicode-bidi",
  "usvg",
  "web-time",
+ "windows-sys 0.52.0",
  "zip",
  "zune-jpeg",
 ]
