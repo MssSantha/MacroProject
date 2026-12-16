@@ -25431,6 +25431,79 @@ fn live_fills_as_objects_follow_their_lines() {
     }
 }
 
+/// #6526: a live area object moved on its own away from its area stays
+/// where it was put as an ordinary object (it took the shape of the area
+/// it was dropped on, pieces of the areas it crossed showing beside it);
+/// one undo makes it live again where it was. Moved with the lines round
+/// it, it stays live and still follows them.
+#[test]
+fn a_live_area_moved_on_its_own_becomes_an_ordinary_object() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let line = |a: (f64, f64), b: (f64, f64)| {
+        let mut p = tracedraw_core::BezPath::new();
+        p.move_to(a);
+        p.line_to(b);
+        ShapeKind::Path {
+            path: p,
+            closed: false,
+        }
+    };
+    let mut ids = Vec::new();
+    for (a, b) in [
+        ((100.0, 100.0), (130.0, 100.0)),
+        ((130.0, 100.0), (130.0, 130.0)),
+        ((130.0, 130.0), (100.0, 130.0)),
+        ((100.0, 130.0), (100.0, 100.0)),
+        ((110.0, 95.0), (110.0, 135.0)),
+    ] {
+        ids.push(app.new_shape(line(a, b)).expect("line"));
+    }
+    app.select(Vec::new());
+    app.settings.live_fills_as_objects = true;
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_mode = 1;
+    app.area_fill_color = tracedraw_core::Color::rgb8(255, 0, 0);
+    click_page(&ctx, &mut app, Point::new(105.0, 115.0));
+    let [fill] = app.selection[..] else {
+        panic!("the fill selected: {:?}", app.selection);
+    };
+    let state = |app: &App| {
+        let s = app.doc().find_shape(fill).expect("fill");
+        let b = tracedraw_core::geometry::Shape::bounding_box(&s.page_path());
+        (s.live_area.is_some(), b.x0, b.x1)
+    };
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let st = state(&app);
+    assert!(st.0 && near(st.1, 100.0) && near(st.2, 110.0), "{st:?}");
+    // Dragged alone into the cell beside: it stays as it was put.
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![fill],
+        transform: Affine::translate((12.0, 0.0)),
+    });
+    let st = state(&app);
+    assert!(!st.0 && near(st.1, 112.0) && near(st.2, 122.0), "{st:?}");
+    app.undo();
+    let st = state(&app);
+    assert!(st.0 && near(st.1, 100.0) && near(st.2, 110.0), "{st:?}");
+    // Moved with all its lines it stays live, and follows them after.
+    let mut all = ids.clone();
+    all.push(fill);
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: all,
+        transform: Affine::translate((0.0, 50.0)),
+    });
+    let st = state(&app);
+    assert!(st.0 && near(st.1, 100.0) && near(st.2, 110.0), "{st:?}");
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![ids[4]],
+        transform: Affine::translate((8.0, 0.0)),
+    });
+    let st = state(&app);
+    assert!(st.0 && near(st.2, 118.0), "{st:?}");
+}
+
 /// Live Area Fill on lines that are not grouped (#4199): the lines
 /// round the click are grouped and the cell is a live fill of that
 /// group; a line far away stays out of it, and one undo takes back both.

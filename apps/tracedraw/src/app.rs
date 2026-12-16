@@ -7698,6 +7698,13 @@ impl App {
                 self.status = e.to_string();
             }
         }
+        // A live area object moved, turned or resized away from its area
+        // stays where it was put as an ordinary object (#6526).
+        if let Some(k) = self.unlive_moved_areas(&cmd) {
+            if let Err(e) = self.engine.amend(&k) {
+                self.status = e.to_string();
+            }
+        }
         // Live area objects take the new shape of their areas (#5064).
         if let Some(k) = self.refit_live_areas() {
             if let Err(e) = self.engine.amend(&k) {
