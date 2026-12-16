@@ -3333,6 +3333,21 @@ fn draw_along_path(app: &App, painter: &Painter, start: Point, current: Point) {
     for (pts, _) in flatten(&line, &app.view) {
         dashed_polyline(painter, &pts, stroke, 4.0, 3.0);
     }
+    // The text's middle held on one of the path's centres (#6488).
+    if let Some(mark) = app.along_path_centre_mark(start, current) {
+        let at = app.view.to_screen(mark);
+        let red = Color32::from_rgb(220, 30, 30);
+        painter.circle_stroke(at, 5.0, EStroke::new(3.0, Color32::from_white_alpha(220)));
+        painter.circle_stroke(at, 5.0, EStroke::new(1.5, red));
+        painter.line_segment(
+            [at - egui::vec2(8.0, 0.0), at + egui::vec2(8.0, 0.0)],
+            EStroke::new(1.0, red),
+        );
+        painter.line_segment(
+            [at - egui::vec2(0.0, 8.0), at + egui::vec2(0.0, 8.0)],
+            EStroke::new(1.0, red),
+        );
+    }
     if let Some(ft) = app.along_path_settings(start, current) {
         let u = app.units;
         let text = format!(
