@@ -2357,6 +2357,71 @@ fn centred_gradients_are_written_from_their_edge_and_read_back() {
 }
 
 #[test]
+fn carried_thumbnails_prefer_the_artwork_and_fall_back_to_the_page() {
+    let doc = doc_with(Vec::new());
+    let solid = |colour| {
+        let mut pm = tiny_skia::Pixmap::new(4, 4).expect("picture");
+        pm.fill(colour);
+        Png {
+            data: pm.encode_png().expect("PNG"),
+            width: 4,
+            height: 4,
+        }
+    };
+    let mut previews = Previews {
+        thumbnail: Some(solid(tiny_skia::Color::BLACK)),
+        pages: vec![solid(tiny_skia::Color::WHITE)],
+        ..Default::default()
+    };
+    for version in checked_versions() {
+        let bytes = document_to_cdr_version_with(&doc, version, &previews);
+        let (_, _, rgba) = crate::carried_preview(&bytes).expect("drawing");
+        assert!(
+            rgba.chunks_exact(4).all(|px| px == [0, 0, 0, 255]),
+            "{version}"
+        );
+        if version >= 14 {
+            let container = crate::container::detect(&bytes).expect("package");
+            let page = crate::container::page_preview(&bytes, &container).expect("paper");
+            assert!(
+                page.rgba
+                    .chunks_exact(4)
+                    .all(|px| px == [255, 255, 255, 255]),
+                "{version}"
+            );
+        }
+    }
+    let mut bad = solid(tiny_skia::Color::BLACK);
+    bad.data.truncate(3);
+    for thumbnail in [Some(bad), None] {
+        previews.thumbnail = thumbnail;
+        for version in [8, 14, 16, 27] {
+            let bytes = document_to_cdr_version_with(&doc, version, &previews);
+            let (_, _, rgba) = crate::carried_preview(&bytes).expect("page");
+            assert!(
+                rgba.chunks_exact(4).all(|px| px == [255, 255, 255, 255]),
+                "{version}"
+            );
+        }
+    }
+}
+
+#[test]
+fn riff_thumbnails_keep_a_strip_thinner_than_one_pixel() {
+    for (width, height) in [(256, 1), (1, 256), (256, 2), (2, 256)] {
+        let mut pm = tiny_skia::Pixmap::new(width, height).expect("strip");
+        pm.fill(tiny_skia::Color::BLACK);
+        let png = pm.encode_png().expect("PNG");
+        for version in [8, 13] {
+            let data = disp(Ver(version), &png).expect("DISP");
+            let preview = crate::spot::Preview::from_disp(&data).expect("strip preview");
+            let ink = preview.rgba.chunks_exact(4).filter(|px| px[0] == 0).count();
+            assert_eq!(ink, preview.width as usize, "{version}: {width}x{height}");
+        }
+    }
+}
+
+#[test]
 fn every_version_writes_what_files_of_that_version_hold() {
     use std::io::Read;
     let mut doc = doc_with(Vec::new());

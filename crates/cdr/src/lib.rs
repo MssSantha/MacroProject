@@ -353,11 +353,24 @@ pub fn open_bytes(bytes: &[u8], title: &str) -> Result<(tracedraw_core::Document
 /// answers at once for a file of any size; `None` when the file carries
 /// no picture or it does not read.
 pub fn carried_preview(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let container = container::detect(bytes).ok()?;
-    let p = container::page_preview(bytes, &container).or_else(|| top_level_disp(bytes))?;
-    let (w, h) = (p.width, p.height);
-    (w > 0 && h > 0 && w <= 4096 && h <= 4096 && p.rgba.len() == (w as usize) * (h as usize) * 4)
-        .then_some((w, h, p.rgba))
+    let checked = |p: spot::Preview| {
+        let (w, h) = (p.width, p.height);
+        (w > 0
+            && h > 0
+            && w <= 4096
+            && h <= 4096
+            && p.rgba.len() == (w as usize) * (h as usize) * 4)
+            .then_some((w, h, p.rgba))
+    };
+    if bytes.starts_with(b"PK\x03\x04") {
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).ok()?;
+        container::detect_zip(&mut archive).ok()?;
+        return container::zip_thumbnail(&mut archive)
+            .and_then(checked)
+            .or_else(|| container::zip_page_preview(&mut archive).and_then(checked));
+    }
+    container::detect(bytes).ok()?;
+    top_level_disp(bytes).and_then(checked)
 }
 
 /// The `DISP` chunk among the first chunks of a RIFF file, decoded.

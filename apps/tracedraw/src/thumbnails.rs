@@ -368,7 +368,7 @@ mod tests {
         let t = cdr.thumbnail.expect("a .cdr thumbnail");
         assert!(t.width > t.height, "{}x{}", t.width, t.height);
         assert!(cdr.pages[0].height > cdr.pages[0].width);
-        // Far out on the desktop: the area stops a few page sizes away.
+        // A stray mark must not shrink the drawing to a dot.
         app.new_shape(ShapeKind::Rect {
             rect: Rect::new(50_000.0, 0.0, 50_010.0, 10.0),
             radius: 0.0,
@@ -377,6 +377,7 @@ mod tests {
         let far = tracedraw_render::whole_page_area(app.doc(), app.page).expect("area");
         let reach = page.width() * (1.0 + tracedraw_render::WHOLE_PAGE_REACH);
         assert!(far.x1 <= reach + 1e-6, "{far:?}");
+        assert_eq!(far, area);
         // An object on the page: the thumbnail is the object, not the page.
         let mut app = App::headless();
         app.new_shape(ShapeKind::Rect {
