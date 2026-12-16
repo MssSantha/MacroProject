@@ -143,6 +143,7 @@ impl App {
             self.status = e.to_string();
             return false;
         }
+        self.scale_effects_after(&cmds);
         self.select(others);
         true
     }
