@@ -2443,6 +2443,7 @@ pub struct App {
     /// to Layer on top, whatever the tool (#2601).
     pub context_docker: Option<ShapeId>,
     pub scripts_output: Vec<String>,
+    pub(crate) plugin_canvas_tool: Option<crate::plugins::CanvasTool>,
     pub script_source: String,
     /// Scripts panel debugger: the running script, the line it is paused
     /// at, the breakpoints (lines) and the expression to evaluate.
@@ -4388,6 +4389,7 @@ impl App {
             context_locked: None,
             context_docker: None,
             scripts_output: Vec::new(),
+            plugin_canvas_tool: None,
             script_source: String::new(),
             script_debug: None,
             macros: Default::default(),
@@ -8080,6 +8082,7 @@ impl App {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.plugin_canvas_tool = None;
         // Uniform Transparency is the Transparency tool in its Uniform way
         // (a click makes the whole object evenly transparent); its flyout
         // in the toolbox keeps the way last chosen.
