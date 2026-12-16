@@ -3727,7 +3727,10 @@ impl App {
         ) {
             // Shift held turns a guideline to any angle, not whole
             // degrees (#5847).
-            if mods.shift && matches!(self.drag, Drag::RotateGuide { .. }) {
+            if mods.shift
+                && self.settings.guide_rotate_shift_free
+                && matches!(self.drag, Drag::RotateGuide { .. })
+            {
                 self.rotate_guide_to(p, false);
             } else {
                 self.drag_guide_to(p);

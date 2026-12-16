@@ -543,6 +543,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             Some((app.status.clone(), crate::ui::dialogs::OptionsPage::General));
     }
     crate::ui::icons::set_colored(app.settings.colored_icons);
+    crate::ui::color_docker::set_rgb_through_profile(app.settings.rgb_viewer_through_profile);
     crate::ui::dockers::set_arrows_drawn(app.settings.arrowheads_drawn);
     crate::ui::field::set_drag_on_box(app.settings.drag_number_boxes);
     crate::ui::field::set_tall_fields(app.settings.tall_number_boxes);

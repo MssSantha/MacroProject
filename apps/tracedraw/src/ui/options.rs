@@ -2512,6 +2512,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.alt_arrows_scroll_typing",
             "options.alt_arrows_scroll_typing_tip",
         ));
+        ui.checkbox(&mut app.settings.guide_rotate_shift_free, tr("options.guide_rotate_shift_free"))
+            .rich_tip(crate::ui::tips::pair("options.guide_rotate_shift_free", "options.guide_rotate_shift_free_tip"));
+        ui.checkbox(&mut app.settings.layer_menu_delete_empty, tr("options.layer_menu_delete_empty"))
+            .rich_tip(crate::ui::tips::pair("options.layer_menu_delete_empty", "options.layer_menu_delete_empty_tip"));
+        ui.checkbox(&mut app.settings.bitmap_size_in_mb, tr("options.bitmap_size_in_mb"))
+            .rich_tip(crate::ui::tips::pair("options.bitmap_size_in_mb", "options.bitmap_size_in_mb_tip"));
+        ui.checkbox(&mut app.settings.rgb_viewer_through_profile, tr("options.rgb_viewer_through_profile"))
+            .rich_tip(crate::ui::tips::pair("options.rgb_viewer_through_profile", "options.rgb_viewer_through_profile_tip"));
         ui.checkbox(
             &mut app.settings.select_all_same_kind_first,
             tr("options.select_all_same_kind_first"),

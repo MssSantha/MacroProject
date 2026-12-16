@@ -1762,7 +1762,8 @@ fn layer_rows(
                     }
                 }
                 "docker.delete_empty_layers" => {
-                    if show_item(ui, key)
+                    if app.settings.layer_menu_delete_empty
+                        && show_item(ui, key)
                         && ui
                             .add_enabled(
                                 !empty_layers(app.doc()).is_empty(),

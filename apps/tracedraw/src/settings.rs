@@ -1834,6 +1834,24 @@ pub struct Settings {
     /// cursor (#5954). Off at first.
     #[serde(default)]
     pub alt_arrows_scroll_typing: bool,
+    /// Options > Edit: Shift held while turning a guideline by its
+    /// rotation handle turns it to the pointer's own angle instead of
+    /// whole degrees (#5847). Off at first.
+    #[serde(default)]
+    pub guide_rotate_shift_free: bool,
+    /// Options > Edit: the layer menu of the Objects panel offers Delete
+    /// Empty Layers (#5825). Off at first.
+    #[serde(default)]
+    pub layer_menu_delete_empty: bool,
+    /// Options > Edit: Convert to Bitmap gives the size in MB from one
+    /// megabyte up (#5989). Off at first: always in KB.
+    #[serde(default)]
+    pub bitmap_size_in_mb: bool,
+    /// Options > Edit: the colour viewer (square, hue strip, wheel) shows
+    /// RGB colours through the RGB colour profile, as the swatches do
+    /// (#6064). Off at first: plain screen colours.
+    #[serde(default)]
+    pub rgb_viewer_through_profile: bool,
     /// Options > Edit: Ctrl+A with objects selected first takes every
     /// object of the page of the same kinds; a second Ctrl+A takes all
     /// (#5441). Off at first.
@@ -4036,6 +4054,10 @@ impl Default for Settings {
             text_key_edits_selected_text: false,
             drag_selected_text: false,
             alt_arrows_scroll_typing: false,
+            guide_rotate_shift_free: false,
+            layer_menu_delete_empty: false,
+            bitmap_size_in_mb: false,
+            rgb_viewer_through_profile: false,
             select_all_same_kind_first: false,
             rows_columns_live: false,
             status_area: false,

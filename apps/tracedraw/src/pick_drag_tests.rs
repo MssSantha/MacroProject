@@ -26084,12 +26084,14 @@ fn repeat_copies_fills_the_page_from_the_panel() {
 }
 
 /// A rotation handle of a guideline dragged with the mouse turns it in
-/// whole degrees, and with Shift held to the pointer's own angle (#5847).
+/// whole degrees, and with Shift held to the pointer's own angle when
+/// the option is on (#5847).
 #[test]
 fn shift_turns_a_guideline_to_any_angle_while_rotating() {
     use tracedraw_core::document::{Guide, GuideLine};
-    let turned = |mods: Modifiers| -> f64 {
+    let turned = |mods: Modifiers, free: bool| -> f64 {
         let (ctx, mut app, _id) = setup();
+        app.settings.guide_rotate_shift_free = free;
         app.select(Vec::new());
         app.add_guide(Guide::horizontal(150.0));
         let pivot = Point::new(100.0, 150.0);
@@ -26107,9 +26109,12 @@ fn shift_turns_a_guideline_to_any_angle_while_rotating() {
             other => panic!("not turned: {other:?}"),
         }
     };
-    let whole = turned(Modifiers::NONE);
+    let whole = turned(Modifiers::NONE, true);
     assert!((whole - 12.0).abs() < 0.1, "whole degrees: {whole}");
-    let free = turned(Modifiers::SHIFT);
+    // The option off (the default), Shift changes nothing.
+    let off = turned(Modifiers::SHIFT, false);
+    assert!((off - 12.0).abs() < 0.1, "whole degrees with the option off: {off}");
+    let free = turned(Modifiers::SHIFT, true);
     assert!((free - 12.4).abs() < 0.1, "the pointer's angle: {free}");
 }
 

@@ -2118,7 +2118,11 @@ fn convert_fields(app: &App, ui: &mut Ui, o: &mut crate::bitmap_modes::ConvertOp
     if let Some(b) = app.convert_to_bitmap_area() {
         let w = (b.width() / 25.4 * o.dpi).ceil().max(1.0) as u64;
         let h = (b.height() / 25.4 * o.dpi).ceil().max(1.0) as u64;
-        let size = uncompressed_size_text(o.bytes(w, h));
+        let size = if app.settings.bitmap_size_in_mb {
+            uncompressed_size_text(o.bytes(w, h))
+        } else {
+            format!("{} KB", o.bytes(w, h).div_ceil(1024))
+        };
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(trf(

@@ -256,7 +256,7 @@ fn cached_square_colors(
     // recomputes their squares.
     let managed = match model {
         "CMYK" => 1u8,
-        "RGB" => 2,
+        "RGB" if rgb_through_profile() => 2,
         _ => 0,
     };
     let engine = if managed > 0 {
@@ -459,7 +459,20 @@ fn triangle_sb(t: [Pos2; 3], p: Pos2) -> (f32, f32) {
 /// the colour it gives, both as the swatches show it, so through the
 /// colour profiles (#6064).
 fn viewer_look(h: f32, s: f32, b: f32, model: &str) -> Color32 {
-    viewer_look_through(h, s, b, model, Color::to_rgb_f32)
+    viewer_look_through(h, s, b, model, rgb_through_profile(), Color::to_rgb_f32)
+}
+
+/// Options > Edit "RGB colour viewer through the colour profile"
+/// (#6064), copied here each frame: off, RGB keeps the plain square.
+static RGB_THROUGH_PROFILE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_rgb_through_profile(on: bool) {
+    RGB_THROUGH_PROFILE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn rgb_through_profile() -> bool {
+    RGB_THROUGH_PROFILE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// [`viewer_look`] with the screen conversion `screen`.
@@ -468,9 +481,10 @@ fn viewer_look_through(
     s: f32,
     b: f32,
     model: &str,
+    rgb_profile: bool,
     screen: impl Fn(Color) -> [f32; 3],
 ) -> Color32 {
-    to32(if matches!(model, "CMYK" | "RGB") {
+    to32(if model == "CMYK" || (rgb_profile && model == "RGB") {
         screen(crate::ui::color_picker::from_viewer(h, s, b, model))
     } else {
         tracedraw_core::color::hsb_to_rgb(h, s, b)
@@ -2030,10 +2044,12 @@ pub(crate) mod tests {
         };
         let red = Color32::from_rgb(255, 0, 0);
         let green = Color32::from_rgb(0, 255, 0);
-        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "RGB", screen), green);
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "RGB", true, screen), green);
+        // With the option off, RGB keeps the plain square.
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "RGB", false, screen), red);
         // HSB and the other models keep the plain square of the hue.
-        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "HSB", screen), red);
-        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "Gray", screen), red);
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "HSB", true, screen), red);
+        assert_eq!(viewer_look_through(0.0, 1.0, 1.0, "Gray", true, screen), red);
     }
 
     /// The docker's viewer makes a colour of the chosen model, and in
