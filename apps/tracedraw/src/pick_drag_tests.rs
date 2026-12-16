@@ -2927,6 +2927,47 @@ fn an_alt_marquee_round_a_small_object_leaves_out_the_large_one_it_lies_in() {
     assert_eq!(app.selection, vec![large]);
 }
 
+/// In Wireframe a fill doesn't show, so it doesn't pick its object: a
+/// marquee started inside a large filled shape takes the objects lying in
+/// it, and the large one is picked on its outline (#6561).
+#[test]
+fn in_wireframe_a_marquee_starts_inside_a_filled_shape() {
+    let (ctx, mut app, _first) = setup();
+    app.settings.treat_all_filled = false;
+    let red = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(200, 30, 30));
+    let mk = |app: &mut App, r: Rect| {
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: r,
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.apply_fill(red.clone());
+        id
+    };
+    let large = mk(&mut app, Rect::new(80.0, 80.0, 180.0, 180.0));
+    let small = mk(&mut app, Rect::new(120.0, 120.0, 130.0, 130.0));
+    let inside = Point::new(110.0, 110.0);
+    // Shown filled, the fill picks the large one.
+    assert_eq!(app.hit_test(inside), Some(large));
+    app.wireframe = true;
+    assert_eq!(app.hit_test(inside), None);
+    assert_eq!(app.hit_test(Point::new(80.0, 110.0)), Some(large));
+    app.select(Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let before = page_bounds(&app, large);
+    let from = app.view.to_screen(inside);
+    let to = app.view.to_screen(Point::new(140.0, 140.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    assert_eq!(app.selection, vec![small]);
+    assert_eq!(page_bounds(&app, large), before);
+    // Treat All Objects as Filled still picks the inside.
+    app.settings.treat_all_filled = true;
+    assert_eq!(app.hit_test(inside), Some(large));
+}
+
 /// The screen points of a lasso through `pts` (page), in small steps as a
 /// hand draws it.
 fn lasso_path(app: &App, pts: &[Point]) -> Vec<Pos2> {

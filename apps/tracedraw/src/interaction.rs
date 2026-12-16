@@ -988,8 +988,12 @@ impl App {
         let path = s.page_path();
         // A curve left open, or an ellipse made an arc.
         let open = s.kind.is_open_curve();
-        let filled =
-            !matches!(s.fill, Fill::None) && (!open || self.doc().metadata.fill_open_curves);
+        // In Wireframe no fill shows: a fill is no reason to pick the
+        // object there, so a marquee can start inside a large filled shape
+        // round the objects lying in it (#6561).
+        let filled = !self.wireframe
+            && !matches!(s.fill, Fill::None)
+            && (!open || self.doc().metadata.fill_open_curves);
         // The fill of an open curve shown runs across its open ends, as
         // drawn.
         // The inside of an open curve is that of the curve closed across
