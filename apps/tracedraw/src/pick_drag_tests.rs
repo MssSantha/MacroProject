@@ -36171,6 +36171,108 @@ fn the_middle_button_pans_over_the_pages_of_the_multipage_view() {
     assert!((after.x - before.x) < -250.0, "{before:?} {after:?}");
 }
 
+/// #6534 #6535: in the Multipage View a click on a row of the drawing's
+/// context menu lying over another page runs the row for the page the
+/// menu was opened on; the press made the page under the row current
+/// first, so Rename and Delete went to a page beside it.
+#[test]
+fn a_context_menu_row_over_another_page_acts_on_the_menus_page() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    for _ in 0..19 {
+        app.add_page();
+    }
+    app.set_multipage(true);
+    let none = Modifiers::NONE;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), none);
+    }
+    app.goto_page(13);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), none);
+    }
+    let shown = app.shown_pages();
+    let current = app.page;
+    let r = shown
+        .iter()
+        .find(|(id, _)| *id == current)
+        .expect("current page")
+        .1;
+    let open_menu = |app: &mut App, at: Pos2| {
+        frame(&ctx, app, vec![Event::PointerMoved(at)], none);
+        frame(
+            &ctx,
+            app,
+            vec![button(at, true, PointerButton::Secondary, none)],
+            none,
+        );
+        frame(
+            &ctx,
+            app,
+            vec![button(at, false, PointerButton::Secondary, none)],
+            none,
+        );
+        crate::ui::menus::ROWS.with(|rows| rows.borrow_mut().clear());
+        frame(&ctx, app, Vec::new(), none);
+        crate::ui::menus::ROWS.with(|rows| {
+            rows.borrow()
+                .iter()
+                .find(|(key, _)| key == "menu.layout.rename_page")
+                .map(|(_, rect)| rect.center())
+                .expect("the menu has Rename Page")
+        })
+    };
+    // Where the row lies from the right-click, then a right-click on the
+    // page that puts the row over another page.
+    let first = app
+        .view
+        .to_screen(Point::new(r.x0 + r.width() * 0.5, r.y0 + r.height() * 0.5));
+    let offset = open_menu(&mut app, first) - first;
+    frame(&ctx, &mut app, vec![key(egui::Key::Escape, none)], none);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::Escape, none)], none);
+    let mut at = None;
+    'find: for j in 1..20 {
+        for i in 1..20 {
+            let p = Point::new(
+                r.x0 + r.width() * f64::from(i) / 20.0,
+                r.y0 + r.height() * f64::from(j) / 20.0,
+            );
+            let s = app.view.to_screen(p);
+            let under = crate::multipage::page_at(&shown, app.view.to_page(s + offset));
+            if app.canvas_rect.contains(s + offset) && under.is_some_and(|q| q != current) {
+                at = Some(s);
+                break 'find;
+            }
+        }
+    }
+    let at = at.expect("a place whose menu row lies over another page");
+    let row = open_menu(&mut app, at);
+    assert_eq!(app.page, current);
+    let under = crate::multipage::page_at(&shown, app.view.to_page(row));
+    assert!(
+        under.is_some_and(|p| p != current),
+        "the row lies over another page: {under:?}"
+    );
+    frame(&ctx, &mut app, vec![Event::PointerMoved(row)], none);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(row, true, PointerButton::Primary, none)],
+        none,
+    );
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(row, false, PointerButton::Primary, none)],
+        none,
+    );
+    assert!(matches!(
+        app.dialog,
+        crate::ui::dialogs::Dialog::RenamePage { .. }
+    ));
+    assert_eq!(app.page, current, "Rename went to the page under the menu");
+}
+
 /// #6158: in the Multipage View the Navigator shows every page where it
 /// sits, and a press on another page's part of its picture takes the
 /// view there; it showed the current page only.

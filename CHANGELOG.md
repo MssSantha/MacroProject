@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Multipage View: a click on a menu row, a dialog or a bar lying over another page no longer makes that page current first, so Delete Page and Rename Page act on the page picked, not the one beneath the menu (#6534, #6535).
+
 ## 0.61.1 (2026-12-16)
 
 - Plugins: a plugin can add actions to a layer's context menu in the Objects panel (`layerCommands`), offer canvas tools that receive clicks in page coordinates and show markers and a pointer label (`canvasTools`), and installed plugins can be reloaded from their source files (PRs #5141, #5142, #5280 and #5281 by @ratmanz0000).
