@@ -9037,8 +9037,9 @@ impl App {
                         .iter()
                         .any(|l| l.shapes.iter().any(|s| s.id == te.shape));
                     let own = top_level && te.step == Some(depth) && self.engine.at_recorded_step();
+                    // A callout's text takes its callout (#6506).
                     let cmd = Command::DeleteShapes {
-                        shapes: vec![te.shape],
+                        shapes: self.with_whole_callouts(vec![te.shape]),
                     };
                     let _ = if own {
                         self.engine.amend(&cmd)
@@ -9107,7 +9108,8 @@ impl App {
         if self.selection.is_empty() {
             return;
         }
-        let mut shapes = std::mem::take(&mut self.selection);
+        let taken = std::mem::take(&mut self.selection);
+        let mut shapes = self.with_whole_callouts(taken);
         // The dimensions measuring what goes, when so set (#4211).
         if self.settings.delete_dimensions_with_object {
             let more = self.dimensions_measuring(&shapes);
@@ -9131,6 +9133,16 @@ impl App {
         let flow = self.flow_around_deleted(&shapes);
         let before = self.engine.revision();
         self.run(Command::DeleteShapes { shapes });
+        // The text being typed went with what was deleted: the typing
+        // ends with it (#6506).
+        if self
+            .text_edit
+            .as_ref()
+            .is_some_and(|te| self.doc().find_shape(te.shape).is_none())
+        {
+            self.text_edit = None;
+            self.ime_preedit.clear();
+        }
         if flow.is_empty() || self.engine.revision() == before {
             return;
         }
