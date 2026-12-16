@@ -1574,11 +1574,17 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                 .then(|| i.pointer.interact_pos())
                 .flatten()
         });
-        // Not one on a menu, a dialog or a popup lying over the canvas:
-        // the current page changed under Delete Page and Rename Page
-        // (#6534, #6535).
-        let press = press.filter(|s| canvas_rect.contains(*s) && response.contains_pointer());
-        if let Some(s) = press {
+        // Only a press on the drawing itself: one on a menu, a dialog or
+        // a bar lying over another page left that page current, so the
+        // menu's Rename or Delete Page went to it (#6534, #6535).
+        let on_canvas = |s: &egui::Pos2| {
+            canvas_rect.contains(*s)
+                && ui
+                    .ctx()
+                    .layer_id_at(*s)
+                    .is_none_or(|l| l == response.layer_id)
+        };
+        if let Some(s) = press.filter(on_canvas) {
             // Shift+click on the facing page's object adds it to the
             // selection (#3488).
             let adopted = mods.shift
