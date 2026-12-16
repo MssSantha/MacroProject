@@ -12471,7 +12471,7 @@ impl App {
     /// the Microsoft Store opens its Store page instead: the Store updates it.
     pub fn check_for_updates(&mut self, ctx: Option<egui::Context>) {
         if crate::updates::store_install() {
-            self.open_url(crate::updates::STORE_PAGE);
+            self.open_url(crate::updates::store_page());
             return;
         }
         // The box says what the card would: no card over it afterwards.

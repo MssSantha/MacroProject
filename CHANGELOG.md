@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Android: Help > Updates in a copy installed from the APK of the release page opens the release page, to download the newer APK from; it opened a Google Play page that answered there was no such item (D#6540).
 - Multipage View: a click on a menu row, a dialog or a bar lying over another page no longer makes that page current first, so Delete Page and Rename Page act on the page picked, not the one beneath the menu (#6534, #6535).
 - Area Fill: a live area dragged, turned or resized on its own away from its area becomes an ordinary object where it was put, instead of taking the shape of the area it was dropped on and leaving pieces beside it; moved with the lines round it, it stays live (#6526).
 
