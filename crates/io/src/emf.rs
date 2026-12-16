@@ -888,6 +888,22 @@ impl<'a> Player<'a> {
         self.emit(s);
     }
 
+    /// Where a text record starts. With TA_UPDATECP (text align bit 1)
+    /// the record's own x, y are ignored: the text starts at the current
+    /// position, which then moves on by the run's advances. An equation
+    /// editor writes every piece this way after a MOVETO, with x, y left
+    /// at 0: read from x, y, all the pieces fell on one spot.
+    fn text_start(&mut self, x: f64, y: f64, dx: &[f64]) -> (f64, f64) {
+        if self.dc.text_align & 1 == 0 {
+            return (x, y);
+        }
+        let (cx, cy) = self.dc.cur;
+        let run: f64 = dx.iter().sum();
+        let turn = (self.dc.font.escapement / 10.0).to_radians();
+        self.dc.cur = (cx + run * turn.cos(), cy - run * turn.sin());
+        (cx, cy)
+    }
+
     /// A run of text with its own advance for each character (the `dx`
     /// array of EXTTEXTOUT, logical units). A program that sets a line
     /// itself, as an equation editor does, writes all the characters of
@@ -910,7 +926,7 @@ impl<'a> Player<'a> {
         if chars.len() < 2
             || dx.len() + 1 < chars.len()
             || em <= 0.0
-            || self.dc.text_align & 7 != 0
+            || self.dc.text_align & 6 != 0
             || f.escapement != 0.0
         {
             self.text(x, y, chars.concat());
@@ -1790,6 +1806,7 @@ impl Player<'_> {
                     } else {
                         Vec::new()
                     };
+                    let (x, y) = self.text_start(x, y, &adv);
                     self.glyph_run(x, y, &gids, &adv);
                 } else {
                     let chars = if ty == 84 {
@@ -1811,6 +1828,7 @@ impl Player<'_> {
                     } else {
                         Vec::new()
                     };
+                    let (x, y) = self.text_start(x, y, &dx);
                     self.spaced_text(x, y, chars, &dx);
                 }
             }
@@ -2249,6 +2267,7 @@ impl Player<'_> {
                     .unwrap_or_default();
                 let o = p + 2 + n.div_ceil(2) * 2;
                 let (y, x) = (i16_at(r, o) as f64, i16_at(r, o + 2) as f64);
+                let (x, y) = self.text_start(x, y, &[]);
                 self.text(x, y, text);
             }
             0x0A32 => {
@@ -2274,6 +2293,7 @@ impl Player<'_> {
                             (at + 2 <= r.len()).then(|| i16_at(r, at) as f64)
                         })
                         .collect();
+                    let (x, y) = self.text_start(x, y, &adv);
                     self.glyph_run(x, y, &gids, &adv);
                 } else {
                     let charset = self.dc.font.charset;
@@ -2288,6 +2308,7 @@ impl Player<'_> {
                         .take_while(|at| at + 2 <= r.len())
                         .map(|at| i16_at(r, at) as f64)
                         .collect();
+                    let (x, y) = self.text_start(x, y, &dx);
                     self.spaced_text(x, y, chars, &dx);
                 }
             }
@@ -2917,6 +2938,70 @@ mod tests {
         assert!((at("b") - mm(700.0)).abs() < 1e-6, "{texts:?}");
         assert!((at("+") - mm(300.0)).abs() < 1e-6, "{texts:?}");
         assert!((at("ok") - mm(100.0)).abs() < 1e-6, "{texts:?}");
+    }
+
+    /// Text set to start at the current position (TA_UPDATECP): an
+    /// equation editor moves there before each piece and leaves the
+    /// record's own x, y at 0, and a piece with no move before it
+    /// follows the one before. Read from x, y, all of an equation's
+    /// letters fell on one spot (#5941).
+    #[test]
+    fn text_at_the_current_position_follows_the_moves() {
+        let mut font = wmf_rec(0x02FB, &[-240, 0, 0, 0, 400, 0, 0, 0, 0]);
+        font.extend_from_slice(b"Times New Roman\0");
+        let words = (font.len() / 2) as i32;
+        font[0..4].copy_from_slice(&words.to_le_bytes());
+        let run = |text: &[u8], dx: &[i16]| {
+            let mut t = wmf_rec(0x0A32, &[0, 0, text.len() as i16, 0]);
+            t.extend_from_slice(text);
+            if text.len() % 2 == 1 {
+                t.push(0);
+            }
+            for d in dx {
+                le16(&mut t, *d);
+            }
+            let words = (t.len() / 2) as i32;
+            t[0..4].copy_from_slice(&words.to_le_bytes());
+            t
+        };
+        let f = wmf_file(&[
+            font,
+            wmf_rec(0x012D, &[0]),
+            wmf_rec(0x012E, &[25]),
+            wmf_rec(0x0214, &[500, 100]),
+            run(b"ab", &[120, 120]),
+            run(b"c", &[120]),
+            wmf_rec(0x0214, &[300, 900]),
+            run(b"d", &[120]),
+        ]);
+        let mut ids = IdSource::default();
+        let imp = parse(&f, &mut ids).expect("parse");
+        let mm = |v: f64| v * 25.4 / 1440.0;
+        let texts: Vec<(String, Point)> = imp
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, .. } => {
+                    let t = s.transform.translation();
+                    Some((spans[0].text.clone(), Point::new(t.x, t.y)))
+                }
+                _ => None,
+            })
+            .collect();
+        let at = |t: &str| {
+            texts
+                .iter()
+                .find(|(s, _)| s == t)
+                .map(|(_, p)| *p)
+                .unwrap_or_else(|| panic!("no {t:?} in {texts:?}"))
+        };
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!((at("ab").x - mm(100.0)).abs() < 1e-6, "{texts:?}");
+        assert!((at("c").x - mm(340.0)).abs() < 1e-6, "{texts:?}");
+        assert!((at("d").x - mm(900.0)).abs() < 1e-6, "{texts:?}");
+        assert!((at("ab").y - at("c").y).abs() < 1e-6, "{texts:?}");
+        let apart = (at("ab").y - at("d").y).abs();
+        assert!((apart - mm(200.0)).abs() < 1e-6, "{texts:?}");
     }
 
     /// Objects take the lowest free slot of the table, and a file of tens

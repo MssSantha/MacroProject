@@ -4430,8 +4430,13 @@ impl<'a> Ctx<'a> {
             }
             let fit = Affine::translate((rect.x0, rect.y0))
                 * Affine::scale_non_uniform(rect.width() / size.width, rect.height() / size.height);
+            // The outlines shrink or grow with the picture: the player
+            // gives their widths at its own size (a thick equation
+            // fraction bar came out millimetres wide, #5941).
+            let k = (rect.width() / size.width * rect.height() / size.height).sqrt();
             for s in &mut shapes {
                 s.absorb(fit);
+                scale_outlines(s, k);
             }
             // Question marks the picture's program drew for characters
             // it could not show, read back from the workbook kept with
@@ -21007,6 +21012,9 @@ pub(crate) mod tests {
             let path = Rect::new(0.0, 0.0, 10.0, 5.0).to_path(0.1);
             let mut bar = Shape::new(ids.shape(), ShapeKind::Path { path, closed: true });
             bar.fill = Fill::Solid(tracedraw_core::Color::BLACK);
+            let mut outline = Stroke::hairline(tracedraw_core::Color::BLACK);
+            outline.width = 1.0;
+            bar.stroke = Some(outline);
             Some((vec![bar], Size::new(10.0, 5.0)))
         });
         let mut stream = crate::ole::tests::presentation(&[1, 0, 9, 0, 0, 3]);
@@ -21051,6 +21059,9 @@ pub(crate) mod tests {
         ] {
             assert!((got - want).abs() < 1e-6, "{b:?}");
         }
+        // The outline grows with the picture, twice as big (#5941).
+        let width = children[0].stroke.as_ref().map(|s| s.width);
+        assert!(width.is_some_and(|w| (w - 2.0).abs() < 1e-9), "{width:?}");
     }
 
     /// A version 16+ `trfd` entry of `tag` 1740: the tag, the entry's
@@ -22537,6 +22548,21 @@ pub(crate) mod tests {
                 // The scaled object's box is half as wide on the page.
                 assert!(((b.x1 - b.x0) - 25.4 * m[0]).abs() < 1e-6, "{m:?}: {b:?}");
             }
+        }
+    }
+}
+
+/// Outline widths of `s` and everything inside it times `k`; hairlines
+/// stay hairlines.
+fn scale_outlines(s: &mut Shape, k: f64) {
+    if let Some(st) = &mut s.stroke {
+        if st.width > Stroke::HAIRLINE + 1e-9 {
+            st.width = (st.width * k).max(Stroke::HAIRLINE);
+        }
+    }
+    if let ShapeKind::Group { children } = &mut s.kind {
+        for c in children {
+            scale_outlines(c, k);
         }
     }
 }
