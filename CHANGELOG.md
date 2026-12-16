@@ -6,6 +6,18 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: large .cdr drawings open within the memory budget: big compressed streams are read in blocks through temporary files instead of whole in memory, an opening failure shows a message (also from the Welcome Screen), and version 22 saves keep straight alpha in their pictures (#6198, PR #6199 by @davifontesm).
+- Fix: text in a drawing whose embedded Bold and Regular faces both declare weight 400 keeps its Regular face when the fonts are not installed; loading the embedded fonts dropped Regular as a copy of Bold (#6225, PR #6236 by @ratmanz0000).
+- Tables: highlighting a large selection of cells no longer scans the whole grid for each cell (#6245, PR #6246 by @ratmanz0000).
+- Pictures: opaque RGB PNGs are expanded row by row straight into the drawing cache (#6279, PR #6294 by @davifontesm).
+- Fix: the New Document and Save Drawing name fields show Hebrew and Arabic names in reading order while you type; the file name keeps the typed order (#6139, PR #6315 by @davifontesm).
+- Fix: PDF import recovers Devanagari text with the PDF's own embedded font when no matching font is installed (PR #6317 by @davifontesm).
+- Fountain fills: dithering skips the blocks where it would change no pixel (#6276, PR #6330 by @davifontesm).
+- Mesh fills: each edge curve of a patch is worked out once per row or column instead of once per point (#6278, PR #6332 by @davifontesm).
+- Drawing: a rectangle, ellipse or polygon with a contour and a flat drop shadow is left out of the screen bands it does not reach (#6297, PR #6357 by @SofiaAFigueredo).
+- Fix: artwork on the facing page of a spread stays visible after turning to another spread and back (#6307, PR #6377 by @davifontesm).
+- Fix: .cdr (version 26): master page objects placed by the page size when the first page is turned, pictures inside vector patterns keep their transparency, scaled photographs are cropped, an empty pattern transparency no longer hides a group, and what lies on a guides layer is drawn in the guide colour (PR #6312 by @0xpraet0rian).
+- Fix: a font named "<family> Regular" in a .cdr is the installed family, not a missing font (PR #6354 by @JeelDadhania).
 - Object > Transformations > Fit to Page and Fit All to Page: scale the selection, or everything on the page, in proportion until it fills the page and centre it there (#6181).
 - Options (off at first, shown in Advanced mode): the middle mouse button moves the full-screen preview instead of closing it (#6273); the 3-Point Curve tool also takes three clicks (#6287); effect windows open with the last values applied (#6104); contour steps of rectangles and ellipses stay rectangles and ellipses when broken apart (#6331); a simple wireframe that leaves out the steps of blends, contours and extrusions (#6180); a paragraph text frame made from a shape shows the shape as its edge (#6381); the arrow keys move through the Objects panel rows after a click there (#6239); row and column arrows on any table, with the Pick tool too (#6359); sizes and lengths typed while drawing a rectangle, an ellipse or a line (#6290); the Welcome Screen's recent documents as large thumbnails in a grid (#5496).
 - Hungarian interface language, from the file a contributor prepared (#6098).
