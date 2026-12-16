@@ -11447,6 +11447,38 @@ fn a_converted_frame_hugs_its_text() {
     }
 }
 
+/// Several texts converted together (Text > Convert) come back with one
+/// Undo: each text was its own step, and sixteen lines of an imported
+/// page took sixteen Undos (#6486).
+#[test]
+fn converting_several_texts_is_one_undo_step() {
+    tracedraw_text::install();
+    let (_ctx, mut app, _rect) = setup();
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        app.select(Vec::new());
+        app.start_text(Point::new(80.0, 80.0 + 10.0 * i as f64), None);
+        app.text_insert("A line of text");
+        app.finish_text();
+        ids.push(app.selection[0]);
+    }
+    let framed = |app: &App| {
+        ids.iter()
+            .filter(|&&id| {
+                matches!(
+                    app.doc().find_shape(id).expect("text").kind,
+                    ShapeKind::Text { frame: Some(_), .. }
+                )
+            })
+            .count()
+    };
+    app.select(ids.clone());
+    app.toggle_text_kind();
+    assert_eq!(framed(&app), 3, "all paragraph text");
+    app.undo();
+    assert_eq!(framed(&app), 0, "one Undo brings all back");
+}
+
 /// Artistic text converted to a paragraph frame (Text > Convert) grows
 /// down with its bottom handle: the flow tab sat under that handle and
 /// took the press, so the next click linked the text to another object

@@ -4013,6 +4013,9 @@ impl App {
             text_glyph_layout(kind)
                 .and_then(|l| l.glyphs.first().map(|g| g.transform * Point::ZERO))
         };
+        // Every selected text in one undo step (#6486): sixteen lines
+        // made paragraph text took sixteen Undos to bring back.
+        let mut cmds = Vec::new();
         for s in self.text_shapes() {
             let ShapeKind::Text {
                 spans,
@@ -4089,10 +4092,17 @@ impl App {
                 (Some(was), Some(now)) => guess + (was - now),
                 _ => guess,
             };
-            self.run(Command::SetShapeKind {
+            cmds.push(Command::SetShapeKind {
                 shape: s.id,
                 kind: make(new_origin),
             });
+        }
+        if cmds.len() == 1 {
+            self.run(cmds.remove(0));
+        } else if !cmds.is_empty() {
+            if let Err(e) = self.engine.run_batch("Convert Text", &cmds) {
+                self.status = e.to_string();
+            }
         }
     }
 

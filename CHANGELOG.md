@@ -17,6 +17,7 @@ full, row-by-row status.
 - Option (off at first, Options > Display, shown in Advanced mode): Transparency slider on the page. With the Transparency tool, a selection with no transparency or an even one shows a slider under it; a drag or a click along it sets how transparent it is (#6412).
 - Fix: right-click on a toolbox button, Customize: the list now starts with that button's Properties and, for a tool, Tool Options..., which opens the tool's page of the Options (#6413).
 - Fix: Copy Contents From fits the copied contents to each frame of another size, centre on centre and in proportion: contents that fill their frame fill every frame, contents inside it stay inside. With several clip frames selected, the clip bar offers Fit Contents for all of them at once (#6414).
+- Fix: Text > Convert to Paragraph Text (and back) on several selected texts is one undo step; each text was a step of its own, so sixteen lines of an imported page took sixteen Undos (#6486).
 - Fix: objects placed inside an object that has clones (Edit > Clone) show inside every clone, each where it stands; the clones landed out of place (#6454).
 - Fix: objects let go on a Guides row of the Objects panel show under that row, with its guidelines; their guides layer was listed as a second layer also named Guides (#6446).
 - Fix: a middle-button drag whose press, moves and release arrive at once (posted back to back, or in one slow frame) pans the page from the press to the release; the whole drag was dropped (#6438).
