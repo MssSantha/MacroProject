@@ -12659,6 +12659,58 @@ fn place_inside_frame_waits_for_a_click_with_its_arrow() {
     assert_eq!(app.selection, vec![id], "the shape clicked");
 }
 
+/// Place Inside Frame takes an empty frame clicked inside it, with
+/// Treat all objects as filled off as it starts, and the frame under the
+/// contents where they lie over it (#6449): both clicks found no frame,
+/// so the command seemed to do nothing.
+#[test]
+fn place_inside_takes_an_empty_frame_clicked_inside_or_under_the_contents() {
+    let (ctx, mut app, rect) = setup();
+    assert!(!app.settings.treat_all_filled);
+    let frame_id = app
+        .new_shape(ShapeKind::Ellipse {
+            rect: Rect::new(80.0, 10.0, 160.0, 90.0),
+            arc: None,
+        })
+        .expect("ellipse");
+    // No fill: an empty frame.
+    app.select(vec![frame_id]);
+    app.apply_fill(tracedraw_core::Fill::None);
+    for (at, what) in [
+        (Point::new(120.0, 50.0), "inside the empty frame"),
+        (Point::new(35.0, 25.0), "on the contents lying over it"),
+    ] {
+        // The rectangle (the contents) moved over the frame for the
+        // second click.
+        if what.starts_with("on the contents") {
+            app.select(vec![rect]);
+            app.run(tracedraw_core::Command::TransformShapes {
+                shapes: vec![rect],
+                transform: tracedraw_core::geometry::Affine::translate((85.0, 25.0)),
+            });
+        }
+        let at = if what.starts_with("on the contents") {
+            Point::new(at.x + 85.0, at.y + 25.0)
+        } else {
+            at
+        };
+        app.select(vec![rect]);
+        app.pending_clip_frame = true;
+        let screen = app.view.to_screen(at);
+        click_at(&ctx, &mut app, screen, Modifiers::NONE);
+        assert!(!app.pending_clip_frame, "{what}");
+        let inside = matches!(
+            app.doc().find_shape(frame_id).map(|s| &s.kind),
+            Some(ShapeKind::ClipFrame { contents, .. }) if contents.iter().any(|c| c.id == rect)
+        );
+        assert!(inside, "{what}: the rectangle went inside the ellipse");
+        app.undo();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+    }
+}
+
 /// How the buttons go up after a right click during a drag, as a desktop
 /// sends them: each in a frame of its own, the left first or the right
 /// first, or both in one frame.

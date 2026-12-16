@@ -708,6 +708,31 @@ impl App {
         self.settings.nodes.object_pick_px() / self.view.zoom.max(1e-6) as f64
     }
 
+    /// The object a click of Place Inside Frame takes as the frame
+    /// (#6449): the topmost one at `p` other than the objects going
+    /// inside, else the topmost unfilled closed one whose inside holds
+    /// `p`, as the paint bucket finds it. With Treat all objects as
+    /// filled off (its start since 0.61.0) a click inside an empty frame
+    /// found nothing, and a click where the contents lay over the frame
+    /// took the contents, so Place Inside seemed to do nothing.
+    pub fn clip_frame_target(&self, p: Point) -> Option<ShapeId> {
+        let going = |id: ShapeId| self.selection.contains(&id);
+        if let Some(id) = self.hit_test_where(p, going) {
+            return Some(id);
+        }
+        if self.focus_shape_on_page().is_some() {
+            return None;
+        }
+        self.page_layers()
+            .into_iter()
+            .rev()
+            .filter(|l| l.visible && !l.locked && self.layer_in_reach(l.id))
+            .flat_map(|l| l.shapes.iter().rev())
+            .filter(|s| !s.locked && s.visible && !going(s.id) && s.bounds().contains(p))
+            .find(|s| crate::tools2::point_in_path(&s.page_path(), p))
+            .map(|s| s.id)
+    }
+
     /// The topmost object at `p` that `skip` does not rule out.
     pub fn hit_test_where(&self, p: Point, skip: impl Fn(ShapeId) -> bool) -> Option<ShapeId> {
         let tol = self.object_pick_tol();
@@ -2686,7 +2711,7 @@ impl App {
         if self.pending_clip_frame {
             if response.clicked_by(PointerButton::Primary) {
                 self.pending_clip_frame = false;
-                if let Some(frame) = self.hit_test(p) {
+                if let Some(frame) = self.clip_frame_target(p) {
                     let contents: Vec<ShapeId> = self
                         .selection
                         .iter()
