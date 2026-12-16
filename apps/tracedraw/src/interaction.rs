@@ -5685,10 +5685,10 @@ impl App {
             | Drag::RulerOrigin { .. }
             | Drag::Node { .. }
             | Drag::KindNode { .. }
-            | Drag::CornerWidget(_)
             | Drag::FitPathHandle(_)
             | Drag::Handle { .. }
             | Drag::None => {}
+            Drag::CornerWidget(d) => self.end_corner_drag(&d),
         }
     }
 
