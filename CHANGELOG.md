@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- SVG import: colours written as CSS `light-dark(light, dark)`, as diagram editors save them, come in as their light colour; they came in black, so white boxes behind labels turned black and lines coloured only that way were lost (#6553).
 - Android: Help > Updates in a copy installed from the APK of the release page opens the release page, to download the newer APK from; it opened a Google Play page that answered there was no such item (D#6540).
 - Contour tool: where the offset handle and the steps handle lie on each other (one step, or steps a few pixels apart) a press takes the offset handle, and the steps handle keeps the steps at least 3 screen pixels apart; a press on the end of the line took the steps handle, and a drag toward the object made hundreds of steps that held the program for minutes on text (#6546).
 - Multipage View: a click on a menu row, a dialog or a bar lying over another page no longer makes that page current first, so Delete Page and Rename Page act on the page picked, not the one beneath the menu (#6534, #6535).
