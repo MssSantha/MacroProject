@@ -1915,10 +1915,14 @@ fn dashed_selection_line(painter: &Painter, pts: &[Pos2]) {
 /// default outline (at least one pixel wide; the selection colour when new
 /// objects get no outline), so the preview looks like the result.
 /// Over it, a black line on a white one, so the shape's edge shows on
-/// any outline and any colour under it (#670).
+/// any outline and any colour under it (#670). In Wireframe the outline
+/// is one pixel wide, as the shape will show once drawn (#6516).
 fn draw_creation_preview(app: &App, painter: &Painter, path: &BezPath) {
     let view = &app.view;
     let stroke = match &app.default_stroke() {
+        // Wireframe draws every outline one pixel wide: the shape being
+        // drawn too, not at its outline's width (#6516).
+        Some(s) if app.wireframe => EStroke::new(1.0, to_color32(s.color)),
         Some(s) => EStroke::new((s.width as f32 * view.zoom).max(1.0), to_color32(s.color)),
         None => EStroke::new(1.0, Tokens::SELECTION),
     };
@@ -7090,6 +7094,36 @@ mod tests {
         assert!(shows_transform_outline(&app, false));
         let old: crate::settings::Settings = serde_json::from_str("{}").expect("old settings");
         assert!(old.transform_outline_over_objects, "on for settings saved before");
+    }
+
+    /// In Wireframe the shape being drawn shows its outline one pixel
+    /// wide, as it will once drawn; zoomed in, it showed at the outline's
+    /// width (#6516).
+    #[test]
+    fn the_shape_being_drawn_in_wireframe_has_a_thin_outline() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.view.zoom = 60.0;
+        let path = tracedraw_core::geometry::Shape::to_path(&Rect::new(0.0, 0.0, 10.0, 10.0), 0.1);
+        let mut widest = |app: &App| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_creation_preview(app, ui.painter(), &path);
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Path(p) => Some(p.stroke.width),
+                    egui::Shape::LineSegment { stroke, .. } => Some(stroke.width),
+                    _ => None,
+                })
+                .fold(0.0f32, f32::max)
+        };
+        let w = app.default_stroke().map_or(0.0, |s| s.width as f32 * 60.0);
+        assert!(w > 2.0, "wider than a pixel at this zoom: {w}");
+        assert!(widest(&app) > 2.0, "the outline's width in the normal view");
+        app.wireframe = true;
+        assert!(widest(&app) <= HALO_WIDTH, "{}", widest(&app));
     }
 
     /// Options > Display can hide the dashed outlines a selected clip

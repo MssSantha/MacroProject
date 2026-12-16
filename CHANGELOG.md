@@ -9,6 +9,7 @@ full, row-by-row status.
 - Fix: the Shape Builder with Use Page on and only open curves selected makes the part it shows when they close in a place inside the page; a click on the page round that place made the whole page, as if it were off the selection (#6472).
 - Fix: large .cdr drawings open within the memory budget: big compressed streams are read in blocks through temporary files instead of whole in memory, an opening failure shows a message (also from the Welcome Screen), and version 22 saves keep straight alpha in their pictures (#6198, PR #6199 by @davifontesm).
 - Fix: text in a drawing whose embedded Bold and Regular faces both declare weight 400 keeps its Regular face when the fonts are not installed; loading the embedded fonts dropped Regular as a copy of Bold (#6225, PR #6236 by @ratmanz0000).
+- Fix: Wireframe: the shape being drawn with the Rectangle, Ellipse, Polygon, Star, Spiral and other shape tools shows a one-pixel outline, as it does once drawn; zoomed in, it showed at its outline's width (#6516).
 - Tables: highlighting a large selection of cells no longer scans the whole grid for each cell (#6245, PR #6246 by @ratmanz0000).
 - Pictures: opaque RGB PNGs are expanded row by row straight into the drawing cache (#6279, PR #6294 by @davifontesm).
 - Fix: the New Document and Save Drawing name fields show Hebrew and Arabic names in reading order while you type; the file name keeps the typed order (#6139, PR #6315 by @davifontesm).
