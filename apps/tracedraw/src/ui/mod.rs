@@ -1574,7 +1574,11 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                 .then(|| i.pointer.interact_pos())
                 .flatten()
         });
-        if let Some(s) = press.filter(|s| canvas_rect.contains(*s)) {
+        // Not one on a menu, a dialog or a popup lying over the canvas:
+        // the current page changed under Delete Page and Rename Page
+        // (#6534, #6535).
+        let press = press.filter(|s| canvas_rect.contains(*s) && response.contains_pointer());
+        if let Some(s) = press {
             // Shift+click on the facing page's object adds it to the
             // selection (#3488).
             let adopted = mods.shift
