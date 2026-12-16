@@ -8434,7 +8434,14 @@ fn decode_bitmap(
             }
         }
     }
-    let png = encode_png(out_w, out_h, &rgba);
+    // A black and white, grey or indexed picture keeps its colour mode
+    // (#6554): it opened as an RGB one.
+    let png = if cmyk {
+        None
+    } else {
+        mode_png(out_w, out_h, &rgba, bpp, h.model, palette.is_empty())
+    }
+    .unwrap_or_else(|| encode_png(out_w, out_h, &rgba));
     let inks = (cmyk && full).then(|| {
         let planes = encode_gray_png(width, height.saturating_mul(4), &planes);
         tracedraw_core::picture_inks::PictureInks::cmyk(&png, planes.into())
@@ -8515,7 +8522,13 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoC
         let i = usize::from(near(palette[1]) < near(palette[0]));
         rgba.extend_from_slice(&[to[i][0], to[i][1], to[i][2], c.alpha()]);
     }
-    *png = encode_png(pm.width(), pm.height(), &rgba).into();
+    // A black and white picture stays one in the colours it is given
+    // (#6554), marked so.
+    let made = png_is_black_white(png)
+        .then(|| indexed_png(pm.width(), pm.height(), &rgba, &[BLACK_WHITE_MARK]))
+        .flatten()
+        .unwrap_or_else(|| encode_png(pm.width(), pm.height(), &rgba));
+    *png = made.into();
     done.insert(key, png.clone());
 }
 
@@ -10494,9 +10507,187 @@ pub(crate) fn encode_gray_png(width: u32, height: u32, gray: &[u8]) -> Vec<u8> {
     png_file(width, height, 0, &idat)
 }
 
-/// A PNG file of 8-bit samples of the colour type `color_type` from its
+/// The PNG of a picture of 1 or 8 bits a pixel in its own colour mode,
+/// as the program reads the mode from the PNG (#6554): 1 bit black and
+/// white (a 1-bit grey PNG, or a grey one with alpha marked so when
+/// some pixels are see-through), 8 bits grey (model 5, the grey masks
+/// of model 99 and pictures with no palette: a grey PNG) or indexed (a
+/// palette PNG). `None` for other pictures, and for those whose pixels
+/// do not fit the mode (a 1-bit picture of other colours than black
+/// and white, more than 256 colours with their opacity), which stay
+/// RGB.
+fn mode_png(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    bpp: u32,
+    model: u32,
+    no_palette: bool,
+) -> Option<Vec<u8>> {
+    let n = (width as usize).checked_mul(height as usize)?;
+    let px = rgba.get(..n.checked_mul(4)?)?;
+    let grey = |p: &[u8]| p[0] == p[1] && p[1] == p[2];
+    let opaque = px.chunks_exact(4).all(|p| p[3] == 255);
+    let rows = |bytes_per_px: usize, f: &mut dyn FnMut(&[u8], &mut Vec<u8>)| -> Vec<u8> {
+        use std::io::Write;
+        let mut enc = flate2::write::ZlibEncoder::new(
+            Vec::with_capacity(n * bytes_per_px / 4 + 64),
+            flate2::Compression::fast(),
+        );
+        let mut line = Vec::new();
+        let mut ok = true;
+        for row in px.chunks_exact(width as usize * 4) {
+            line.clear();
+            line.push(0);
+            f(row, &mut line);
+            ok &= enc.write_all(&line).is_ok();
+        }
+        if ok {
+            enc.finish().unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    };
+    match bpp {
+        1 => {
+            if !px
+                .chunks_exact(4)
+                .all(|p| grey(p) && (p[0] == 0 || p[0] == 255))
+            {
+                return None;
+            }
+            if !opaque {
+                let idat = rows(2, &mut |row, line| {
+                    row.chunks_exact(4)
+                        .for_each(|p| line.extend_from_slice(&[p[0], p[3]]))
+                });
+                return Some(png_file_with(
+                    width,
+                    height,
+                    8,
+                    4,
+                    &[BLACK_WHITE_MARK],
+                    &idat,
+                ));
+            }
+            let idat = rows(1, &mut |row, line| {
+                let start = line.len();
+                line.resize(start + row.len().div_ceil(32), 0);
+                for (x, p) in row.chunks_exact(4).enumerate() {
+                    if p[0] == 255 {
+                        line[start + x / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+            });
+            Some(png_file_with(width, height, 1, 0, &[], &idat))
+        }
+        8 if model == 5 || model == BITMAP_GREY_MASK || no_palette => {
+            if !px.chunks_exact(4).all(grey) {
+                return None;
+            }
+            let idat = if opaque {
+                rows(1, &mut |row, line| {
+                    row.chunks_exact(4).for_each(|p| line.push(p[0]))
+                })
+            } else {
+                rows(2, &mut |row, line| {
+                    row.chunks_exact(4)
+                        .for_each(|p| line.extend_from_slice(&[p[0], p[3]]))
+                })
+            };
+            Some(png_file_with(
+                width,
+                height,
+                8,
+                if opaque { 0 } else { 4 },
+                &[],
+                &idat,
+            ))
+        }
+        8 => indexed_png(width, height, px, &[]),
+        _ => None,
+    }
+}
+
+/// An indexed PNG of the RGBA pixels `px` (a palette, with the opacity
+/// of its colours when some are see-through) and the chunks `extra`;
+/// `None` for more than 256 colours with their opacity.
+fn indexed_png(width: u32, height: u32, px: &[u8], extra: &[(&[u8; 4], &[u8])]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut colours: Vec<[u8; 4]> = Vec::new();
+    let mut index: HashMap<[u8; 4], u8> = HashMap::new();
+    let mut enc = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut line = Vec::with_capacity(width as usize + 1);
+    for row in px
+        .chunks_exact((width as usize).max(1) * 4)
+        .take(height as usize)
+    {
+        line.clear();
+        line.push(0);
+        for p in row.chunks_exact(4) {
+            let c = if p[3] == 0 {
+                [0, 0, 0, 0]
+            } else {
+                [p[0], p[1], p[2], p[3]]
+            };
+            let i = match index.get(&c) {
+                Some(i) => *i,
+                None => {
+                    if colours.len() == 256 {
+                        return None;
+                    }
+                    let i = colours.len() as u8;
+                    colours.push(c);
+                    index.insert(c, i);
+                    i
+                }
+            };
+            line.push(i);
+        }
+        enc.write_all(&line).ok()?;
+    }
+    let idat = enc.finish().ok()?;
+    if colours.is_empty() {
+        colours.push([0, 0, 0, 255]);
+    }
+    let plte: Vec<u8> = colours.iter().flat_map(|c| [c[0], c[1], c[2]]).collect();
+    let trns: Vec<u8> = match colours.iter().rposition(|c| c[3] != 255) {
+        Some(last) => colours[..=last].iter().map(|c| c[3]).collect(),
+        None => Vec::new(),
+    };
+    let mut chunks: Vec<(&[u8; 4], &[u8])> = extra.to_vec();
+    chunks.push((b"PLTE", &plte));
+    if !trns.is_empty() {
+        chunks.push((b"tRNS", &trns));
+    }
+    Some(png_file_with(width, height, 8, 3, &chunks, &idat))
+}
+
+/// The `tEXt` chunk that marks a PNG as a Black and White (1-bit)
+/// picture, as the program marks one it cannot store in one bit.
+const BLACK_WHITE_MARK: (&[u8; 4], &[u8]) = (b"tEXt", b"TraceDraw color mode\0BlackWhite");
+
+/// Whether `png` is a Black and White picture: a 1-bit grey PNG, or one
+/// marked so.
+fn png_is_black_white(png: &[u8]) -> bool {
+    (png.get(24) == Some(&1) && png.get(25) == Some(&0))
+        || png
+            .windows(BLACK_WHITE_MARK.1.len())
+            .take(4096)
+            .any(|w| w == BLACK_WHITE_MARK.1)
+}
+
+/// A PNG file of `depth`-bit samples of the colour type `color_type`,
+/// with the chunks `extra` (a palette, its opacity, a text) before its
 /// compressed image data.
-fn png_file(width: u32, height: u32, color_type: u8, idat: &[u8]) -> Vec<u8> {
+fn png_file_with(
+    width: u32,
+    height: u32,
+    depth: u8,
+    color_type: u8,
+    extra: &[(&[u8; 4], &[u8])],
+    idat: &[u8],
+) -> Vec<u8> {
     fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
         out.extend_from_slice(&(body.len() as u32).to_be_bytes());
         let mut crc = flate2::Crc::new();
@@ -10511,11 +10702,20 @@ fn png_file(width: u32, height: u32, color_type: u8, idat: &[u8]) -> Vec<u8> {
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend_from_slice(&width.to_be_bytes());
     ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
+    ihdr.extend_from_slice(&[depth, color_type, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
+    for (tag, body) in extra {
+        chunk(&mut out, tag, body);
+    }
     chunk(&mut out, b"IDAT", idat);
     chunk(&mut out, b"IEND", &[]);
     out
+}
+
+/// A PNG file of 8-bit samples of the colour type `color_type` from its
+/// compressed image data.
+fn png_file(width: u32, height: u32, color_type: u8, idat: &[u8]) -> Vec<u8> {
+    png_file_with(width, height, 8, color_type, &[], idat)
 }
 
 /// A rectangle's corners from the radii in file order: one radius for
@@ -14313,6 +14513,82 @@ pub(crate) mod tests {
         // Top row first: 0 and 255, then 10 and 200, as opaque greys.
         assert_eq!(&raw[1..9], &[0, 0, 0, 255, 255, 255, 255, 255]);
         assert_eq!(&raw[10..18], &[10, 10, 10, 255, 200, 200, 200, 255]);
+    }
+
+    /// Black and white, grey and indexed pictures keep their colour
+    /// mode, which the program reads from the PNG: a 1-bit grey PNG, an
+    /// 8-bit grey one and one with a palette (#6554). They opened as RGB
+    /// pictures.
+    #[test]
+    fn black_and_white_grey_and_indexed_pictures_keep_their_mode() {
+        let ihdr = |png: &[u8]| (png[24], png[25]);
+        let read = |bmp: &[u8]| match decode_bitmap(bmp, 27, None, 1.0, 1) {
+            Some(Ok((_, def))) => def,
+            Some(Err(note)) => panic!("{note}"),
+            None => panic!("not read"),
+        };
+        // Model 6, 1 bit, no palette, 2 x 1: white, black.
+        let mut bw = u32s(&[1]);
+        bw.extend_from_slice(&[0; 50]);
+        bw.extend_from_slice(&u32s(&[6, 0, 2, 1, 0, 1, 0, 4]));
+        bw.extend_from_slice(&[0; 32]);
+        bw.extend_from_slice(&[0b1000_0000, 0, 0, 0]);
+        let def = read(&bw);
+        assert_eq!(ihdr(&def.png), (1, 0), "a 1-bit grey PNG");
+        assert_eq!(
+            &raw_rows(&def.png)[1..9],
+            &[255, 255, 255, 255, 0, 0, 0, 255]
+        );
+        // Coloured by its outline, it stays black and white, marked so.
+        let mut s = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Bitmap {
+                rect: Rect::new(0.0, 0.0, 2.0, 1.0),
+                width_px: 2,
+                height_px: 1,
+                png: def.png.clone(),
+                fx: None,
+            },
+        );
+        s.stroke = Some(tracedraw_core::Stroke {
+            color: Color::rgb8(33, 30, 31),
+            ..Default::default()
+        });
+        colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], &mut HashMap::new());
+        let ShapeKind::Bitmap { png, .. } = &s.kind else {
+            panic!("a picture")
+        };
+        assert!(png_is_black_white(png) && ihdr(png) == (8, 3));
+        assert_eq!(&raw_rows(png)[1..9], &[255, 255, 255, 255, 33, 30, 31, 255]);
+        // Model 5, 8 bits grey, 2 x 1: 10, 200.
+        let mut grey = u32s(&[2]);
+        grey.extend_from_slice(&[0; 50]);
+        grey.extend_from_slice(&u32s(&[5, 0, 2, 1, 0, 8, 0, 4]));
+        grey.extend_from_slice(&[0; 32]);
+        grey.extend_from_slice(&[10, 200, 0, 0]);
+        let def = read(&grey);
+        assert_eq!(ihdr(&def.png), (8, 0), "an 8-bit grey PNG");
+        assert_eq!(
+            &raw_rows(&def.png)[1..9],
+            &[10, 10, 10, 255, 200, 200, 200, 255]
+        );
+        // Model 10, 8 bits indexed, 2 x 1, palette red, blue.
+        let mut indexed = u32s(&[3]);
+        indexed.extend_from_slice(&[0; 50]);
+        indexed.extend_from_slice(&u32s(&[10, 0, 2, 1, 0, 8, 0, 4]));
+        indexed.extend_from_slice(&[0; 32]);
+        indexed.extend_from_slice(&[0, 0, 2, 0, 0, 0, 255, 255, 0, 0]);
+        indexed.extend_from_slice(&[0, 1, 0, 0]);
+        let def = read(&indexed);
+        assert_eq!(ihdr(&def.png), (8, 3), "a palette PNG");
+        assert_eq!(&raw_rows(&def.png)[1..9], &[255, 0, 0, 255, 0, 0, 255, 255]);
+        // 24 bits stays RGB.
+        let mut rgb = u32s(&[4]);
+        rgb.extend_from_slice(&[0; 50]);
+        rgb.extend_from_slice(&u32s(&[1, 0, 1, 1, 0, 24, 0, 4]));
+        rgb.extend_from_slice(&[0; 32]);
+        rgb.extend_from_slice(&[0, 0, 255, 0]);
+        assert_eq!(ihdr(&read(&rgb).png), (8, 2));
     }
 
     #[test]

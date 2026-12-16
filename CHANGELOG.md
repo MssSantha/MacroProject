@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- `.cdr` files: black and white (1-bit), grayscale and indexed pictures open in their own colour mode, also when they have see-through pixels or a 1-bit picture has colours of its own; they opened as RGB pictures. A duotone picture opens as a grayscale one (#6554).
 - SVG import: colours written as CSS `light-dark(light, dark)`, as diagram editors save them, come in as their light colour; they came in black, so white boxes behind labels turned black and lines coloured only that way were lost (#6553).
 - Android: Help > Updates in a copy installed from the APK of the release page opens the release page, to download the newer APK from; it opened a Google Play page that answered there was no such item (D#6540).
 - Contour tool: where the offset handle and the steps handle lie on each other (one step, or steps a few pixels apart) a press takes the offset handle, and the steps handle keeps the steps at least 3 screen pixels apart; a press on the end of the line took the steps handle, and a drag toward the object made hundreds of steps that held the program for minutes on text (#6546).
