@@ -516,6 +516,7 @@ pub(crate) const CATALOG: &[MenuDefinition] = &[
             "docker.layers_start_collapsed",
             "docker.layers_only",
             "docker.delete_layer",
+            "docker.delete_empty_layers",
         ],
     },
     MenuDefinition {
