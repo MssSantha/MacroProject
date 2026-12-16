@@ -36,7 +36,7 @@ use tracedraw_core::{
 };
 
 struct HostInner {
-    doc: Document,
+    doc: std::sync::Arc<Document>,
     page: PageId,
     layer: Option<LayerId>,
     selection: Vec<ShapeId>,
@@ -437,7 +437,7 @@ class Page {
   Delete() { __call('delete_page', {page:this.id}); }
   Duplicate(before) { return new Page(__call('duplicate_page', {page:this.id, before:!!before}).id); }
   get ActiveLayer() { return new Layer(__call('active_layer', {page:this.id}).id); }
-  get Shapes() { const page = this.id; return { get All() { return new ShapeRange(__call('page_shapes', {page:page}).ids); }, get Count() { return __call('page_shapes', {page:page}).ids.length; } }; }
+  get Shapes() { const page = this.id; return { get All() { return new ShapeRange(__call('page_shapes', {page:page}).ids); }, get Count() { return __call('page_shape_count', {page:page}).count; } }; }
   ReplaceText(needle, replacement, options) {
     const o = options || {};
     return __call('replace_text', {needle:needle, replacement:replacement,
@@ -545,7 +545,7 @@ pub fn run_untrusted(
 
 fn host_for(app: &App, trust: Trust) -> HostInner {
     HostInner {
-        doc: app.engine.document().clone(),
+        doc: app.engine.shared_document(),
         page: app.page,
         layer: app.active_layer(),
         selection: app.selection.clone(),
@@ -897,7 +897,7 @@ fn blank_host(doc: Document, trust: Trust) -> HostInner {
         .map(|l| l.id);
     let next_id = doc.ids().peek_next();
     HostInner {
-        doc,
+        doc: std::sync::Arc::new(doc),
         page,
         layer,
         selection: Vec::new(),
@@ -1389,7 +1389,8 @@ impl HostInner {
                 "more than {UNTRUSTED_MAX_CHANGES} changes; draw fewer objects"
             ));
         }
-        cmd.apply(&mut self.doc).map_err(|e| e.to_string())?;
+        cmd.apply(std::sync::Arc::make_mut(&mut self.doc))
+            .map_err(|e| e.to_string())?;
         self.commands.push(cmd);
         Ok(())
     }
@@ -1398,7 +1399,7 @@ impl HostInner {
         // Minted from the drawing's own counter: adding the shape when the
         // batch replays keeps the app's counter past it (see
         // `Command::AddShape`).
-        let id = self.doc.ids_mut().shape();
+        let id = std::sync::Arc::make_mut(&mut self.doc).ids_mut().shape();
         self.next_id = id.raw() + 1;
         id
     }
@@ -1693,6 +1694,18 @@ impl HostInner {
                     .layer(LayerId(id_arg(a, "layer")?))
                     .map_err(|e| e.to_string())?;
                 json!({"ids": l.shapes.iter().map(|s| s.id.raw()).collect::<Vec<_>>()})
+            }
+            // How many objects `page_shapes` would list, without the
+            // list: Shapes.Count on a page of many objects (#6393).
+            "page_shape_count" if id_arg(a, "page")? == 0 => {
+                json!({"count": self.doc.master.iter().map(|l| l.shapes.len()).sum::<usize>()})
+            }
+            "page_shape_count" => {
+                let p = self
+                    .doc
+                    .page(PageId(id_arg(a, "page")?))
+                    .map_err(|e| e.to_string())?;
+                json!({"count": p.layers.iter().map(|l| l.shapes.len()).sum::<usize>()})
             }
             "page_shapes" if id_arg(a, "page")? == 0 => {
                 // The master page's objects (#4512).
@@ -3107,6 +3120,27 @@ mod tests {
         assert!((b.x0 - 15.0).abs() < 1e-6 && (b.y0 - 25.0).abs() < 1e-6);
         assert_eq!(shapes[0].name.as_deref(), Some("box"));
         assert_eq!(a.engine.undo_label(), Some("Script"));
+    }
+
+    /// #6393: a script that only reads works on the drawing as the app
+    /// holds it, with no copy made of it, and counts a page's objects
+    /// without listing them; one that changes the drawing still works on
+    /// a copy of its own, the app's drawing untouched until it is done.
+    #[test]
+    fn a_script_that_only_reads_makes_no_copy_of_the_drawing() {
+        use std::sync::Arc;
+        let mut a = app();
+        let five = "for (let i = 0; i < 5; i++) ActiveLayer.CreateRectangle(i * 12, 0, 10, 10);";
+        run(&mut a, five).expect("drawn");
+        let reads = "print(ActivePage.Shapes.Count);";
+        let reads = evaluate(host_for(&a, Trust::User), reads, None, None).expect("ran");
+        assert!(Arc::ptr_eq(&reads.inner.doc, &a.engine.shared_document()));
+        assert_eq!(reads.inner.output, vec!["5".to_string()]);
+        let writes = "ActiveLayer.CreateEllipse(0, 50, 10, 10);";
+        let writes = evaluate(host_for(&a, Trust::User), writes, None, None).expect("ran");
+        assert!(!Arc::ptr_eq(&writes.inner.doc, &a.engine.shared_document()));
+        assert_eq!(a.doc().pages[0].layers[0].shapes.len(), 5);
+        assert_eq!(writes.inner.doc.pages[0].layers[0].shapes.len(), 6);
     }
 
     #[test]

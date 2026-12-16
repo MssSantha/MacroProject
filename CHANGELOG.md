@@ -12,6 +12,7 @@ full, row-by-row status.
 - Tables: highlighting a large selection of cells no longer scans the whole grid for each cell (#6245, PR #6246 by @ratmanz0000).
 - Pictures: opaque RGB PNGs are expanded row by row straight into the drawing cache (#6279, PR #6294 by @davifontesm).
 - Fix: the New Document and Save Drawing name fields show Hebrew and Arabic names in reading order while you type; the file name keeps the typed order (#6139, PR #6315 by @davifontesm).
+- Scripts: a script that only reads the drawing no longer makes a copy of it first (on a page of 160,000 objects, about 300 ms a run), and `Shapes.Count` counts a page's objects without listing them; a script that changes the drawing still works on a copy of its own (#6393).
 - Fix: PDF import recovers Devanagari text with the PDF's own embedded font when no matching font is installed (PR #6317 by @davifontesm).
 - Fountain fills: dithering skips the blocks where it would change no pixel (#6276, PR #6330 by @davifontesm).
 - Mesh fills: each edge curve of a patch is worked out once per row or column instead of once per point (#6278, PR #6332 by @davifontesm).
