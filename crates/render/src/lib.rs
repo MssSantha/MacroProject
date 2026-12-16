@@ -168,6 +168,32 @@ struct PageBounds {
     /// list, without asking each object (#4334). `None` for an object
     /// that is tested as before (it can paint anywhere).
     top: std::collections::HashMap<tracedraw_core::LayerId, Vec<Option<Rect>>>,
+    /// The reach of top-level objects with a live contour and a shadow,
+    /// worked out by the first band that needs it (#6297). `None` for one
+    /// whose steps draw nothing.
+    contour_reach: std::collections::HashMap<ShapeId, std::sync::OnceLock<Option<ContourReach>>>,
+}
+
+/// Where an object with a live contour paints, page mm: its steps, and
+/// the two boxes its one shadow is measured on (see [`cast_boxes`]).
+#[derive(Clone, Copy)]
+struct ContourReach {
+    steps: Rect,
+    cast: Rect,
+    extent: Rect,
+}
+
+impl ContourReach {
+    fn of(shape: &Shape) -> Option<ContourReach> {
+        let ev = tracedraw_core::live::evaluate(shape);
+        // With no step the object is drawn alone, with its own shadow.
+        if !casts_whole(&ev) {
+            return None;
+        }
+        let steps = ev.below.iter().chain(&ev.above).map(Shape::bounds).reduce(|a, b| a.union(b))?;
+        let (cast, extent) = cast_boxes(shape, Affine::IDENTITY)?;
+        Some(ContourReach { steps, cast, extent })
+    }
 }
 
 impl PageBounds {
@@ -289,6 +315,9 @@ fn page_bounds_in(layers: &[PaintLayer<'_>], symbols: &[tracedraw_core::Symbol])
         let borrowed = layer.visible && matches!(layer, std::borrow::Cow::Borrowed(_));
         let mut top = Vec::with_capacity(layer.shapes.len());
         for s in &layer.shapes {
+            if s.shadow.is_some() && matches!(s.effects.as_slice(), [tracedraw_core::live::Effect::Contour { .. }]) {
+                map.contour_reach.entry(s.id).or_default();
+            }
             top.push(match bounds_walk(s, Affine::IDENTITY, &mut map, symbols, borrowed) {
                 Reach::Inside(r) => Some(r),
                 // Hidden: [`Renderer::out_of_sight`] says so at once.
@@ -2690,6 +2719,8 @@ impl Renderer<'_> {
             [Effect::GaussianBlur { radius, pins }] if radius.is_finite() && pins.is_empty() => {
                 3 * (radius * self.zoom).round().clamp(0.0, 64.0) as u32 + 1
             }
+            // Its steps are measured below, as they are drawn.
+            [Effect::Contour { .. }] => 0,
             _ => return false,
         };
         let Some(shadow) = shape.shadow.as_ref() else {
@@ -2735,6 +2766,10 @@ impl Renderer<'_> {
             return false;
         }
 
+        if matches!(shape.effects.as_slice(), [Effect::Contour { .. }]) {
+            return self.contour_steps_and_shadow_miss_band(shape, shadow, pad);
+        }
+
         // The drop shadow uses the same outline reach and pixel allocation.
         // On a flat shadow the silhouette transform only uses the offset.
         shadow.opacity <= 0.0
@@ -2748,6 +2783,33 @@ impl Renderer<'_> {
                     w.saturating_add(2 * extra), h.saturating_add(2 * extra),
                 ).is_none()
             })
+    }
+
+    /// Whether the steps of a live contour and the one shadow of all of it
+    /// miss the band (#6297), for a top-level object of
+    /// [`Self::flat_vector_shadow_misses_band`] whose own outline already
+    /// does. The steps are measured as they are drawn, grown by `pad`
+    /// pixels for their outline and smoothed edge, and the shadow as
+    /// `draw_group_shadow` allocates its pixels. False when unsure.
+    fn contour_steps_and_shadow_miss_band(
+        &self,
+        shape: &Shape,
+        shadow: &tracedraw_core::Shadow,
+        pad: f64,
+    ) -> bool {
+        let Some(&Some(reach)) = self
+            .bounds
+            .and_then(|b| b.contour_reach.get(&shape.id))
+            .map(|slot| slot.get_or_init(|| ContourReach::of(shape)))
+        else {
+            return false;
+        };
+        let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        let steps = self.screen.transform_rect_bbox(reach.steps).inflate(pad, pad);
+        steps.is_finite()
+            && (steps.x1 < 0.0 || steps.x0 > f64::from(w) || steps.y1 < 0.0 || steps.y0 > f64::from(h))
+            && (shadow.opacity <= 0.0
+                || shadow_pixels_over(shadow, reach.cast, reach.extent, self.screen, self.zoom, w, h).is_none())
     }
 
     /// Where a plain object (no group or clip frame) inside `parent` can
@@ -10941,6 +11003,108 @@ mod tests {
         assert_eq!(culled.data(), reference.data());
     }
 
+
+    /// #6297: a band left out for an object with a contour and a flat
+    /// shadow is the band drawn without leaving anything out, wherever it
+    /// falls: on the steps alone, on the shadow alone, at sharp corners,
+    /// at fractional scales, or past all of it.
+    #[test]
+    fn offscreen_contoured_shadows_are_left_out_without_changing_a_pixel() {
+        use tracedraw_core::{geometry::Vec2, live::Effect, style::LineJoin};
+
+        let contour = |outside: bool, both: bool, corners| Effect::Contour {
+            steps: 2,
+            // Wide enough for the steps to pass the object's own margin.
+            offset: 5.0,
+            outside,
+            to_center: false,
+            both,
+            fill_to: Color::WHITE,
+            outline_to: Some(Color::rgb8(200, 40, 40)),
+            fill_end_to: None,
+            color_blend: 0,
+            corners,
+            accel_objects: 0.0,
+            accel_colors: 0.0,
+        };
+        let make = |id, kind, offset, miter_limit, effect| {
+            let mut shape = Shape::new(ShapeId(id), kind);
+            shape.fill = Fill::Solid(Color::rgb8(90, 120, 190));
+            let mut stroke = Stroke::new(Color::BLACK, 1.2);
+            stroke.join = LineJoin::Miter;
+            stroke.miter_limit = miter_limit;
+            shape.stroke = Some(stroke);
+            shape.effects = vec![effect];
+            shape.shadow = Some(tracedraw_core::Shadow { offset, blur: 1.5, ..Default::default() });
+            shape
+        };
+        let rect = |x: f64, y: f64| Rect::new(x, y, x + 12.0, y + 9.0);
+        let triangle = ShapeKind::Polygon {
+            rect: Rect::new(60.0, 20.0, 66.0, 44.0),
+            points: 3,
+            sharpness: 0.0,
+            complex: None,
+            twist: 0.0,
+            bend: 0.0,
+        };
+        let mut turned = make(
+            802,
+            ShapeKind::Ellipse { rect: rect(70.0, 68.0), arc: None },
+            Vec2::new(-4.0, 3.0),
+            90.0,
+            contour(true, true, None),
+        );
+        turned.transform = Affine::rotate_about(0.6, Point::new(76.0, 72.5));
+        let (doc, page) = doc_with(vec![
+            make(
+                801,
+                ShapeKind::Rect { rect: rect(12.0, 60.0), radius: 0.0, corners: None },
+                Vec2::new(30.0, -22.0),
+                90.0,
+                contour(true, false, None),
+            ),
+            turned,
+            make(803, triangle, Vec2::new(14.0, 6.0), 8.0, contour(true, false, Some(tracedraw_core::shaping::Join::Miter))),
+        ]);
+        let layers = doc.layers_drawn_for_page(page).expect("layers");
+        let bounds = page_bounds_in(&layers, &doc.symbols);
+        let (mut left_out, mut drawn, mut inked) = (0, 0, 0);
+        for zoom in [1.25, 3.3] {
+            let (width, height) = (24, 16);
+            let across = (100.0 * zoom / f64::from(width)).ceil() as i32;
+            let down = (100.0 * zoom / f64::from(height)).ceil() as i32;
+            for row in 0..down {
+                for column in 0..across {
+                    let opts = RenderOptions {
+                        width,
+                        height,
+                        view: ViewTransform {
+                            zoom,
+                            origin_x: -f64::from(column) * f64::from(width),
+                            origin_y: 100.0 * zoom - f64::from(row) * f64::from(height),
+                            stretch_y: 1.0,
+                        },
+                        complex_effects: true,
+                        paper: false,
+                        ..Default::default()
+                    };
+                    let paint = |bounds: Option<&PageBounds>| {
+                        SIGHT_TESTS.with(|n| n.set(0));
+                        let picture = render_page_whole_layers(&doc, page, &opts, None, bounds, Some(&layers))
+                            .expect("band");
+                        (picture, SIGHT_TESTS.with(|n| n.get()))
+                    };
+                    let (reference, all) = paint(None);
+                    let (culled, asked) = paint(Some(&bounds));
+                    assert_eq!(culled.data(), reference.data(), "zoom {zoom}, band {column},{row}");
+                    left_out += all - asked;
+                    drawn += asked;
+                    inked += usize::from(reference.data().iter().any(|&channel| channel != 0));
+                }
+            }
+        }
+        assert!(left_out > 0 && drawn > 0 && inked > 0, "{left_out} {drawn} {inked}");
+    }
 
     #[test]
     fn one_bit_pictures_are_known_by_their_png() {
