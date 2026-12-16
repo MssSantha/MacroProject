@@ -1829,6 +1829,11 @@ pub struct Settings {
     /// are dragged to another place in it (#5609). Off at first.
     #[serde(default)]
     pub drag_selected_text: bool,
+    /// Options > Edit: while a text is edited, Alt with an arrow key
+    /// scrolls the view as on the page instead of moving the typing
+    /// cursor (#5954). Off at first.
+    #[serde(default)]
+    pub alt_arrows_scroll_typing: bool,
     /// Options > Edit: Ctrl+A with objects selected first takes every
     /// object of the page of the same kinds; a second Ctrl+A takes all
     /// (#5441). Off at first.
@@ -4030,6 +4035,7 @@ impl Default for Settings {
             enter_opens_tool_options: false,
             text_key_edits_selected_text: false,
             drag_selected_text: false,
+            alt_arrows_scroll_typing: false,
             select_all_same_kind_first: false,
             rows_columns_live: false,
             status_area: false,

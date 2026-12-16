@@ -36558,3 +36558,36 @@ fn recent_documents_can_show_as_large_thumbnails() {
     assert_eq!(app.file.as_deref(), Some(paths[0].as_path()));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// While a text is being edited Alt+arrows move the typing cursor; with
+/// the option on they scroll the view, as on the page, and leave the
+/// cursor where it is (#5954).
+#[test]
+fn alt_arrows_scroll_the_view_while_typing() {
+    let (ctx, mut app, _id) = editing_with_ruler(Vec::new());
+    let caret = |app: &App| app.text_edit.as_ref().expect("editing").caret;
+    let press = |app: &mut App, k: egui::Key, mods: Modifiers| {
+        frame(&ctx, app, vec![key(k, mods)], mods);
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    press(&mut app, egui::Key::ArrowRight, Modifiers::NONE);
+    // Off at first: the cursor moves and the view stays.
+    let at = caret(&app);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
+    assert_ne!(caret(&app), at);
+    assert_eq!(app.view.origin, before);
+    app.settings.alt_arrows_scroll_typing = true;
+    let at = caret(&app);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
+    assert!(app.view.origin.x > before.x, "the drawing slid right");
+    assert_eq!(caret(&app), at);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowDown, Modifiers::ALT | Modifiers::SHIFT);
+    assert!(app.view.origin.y < before.y);
+    assert_eq!(caret(&app), at);
+    // Without Alt the arrows still move the cursor.
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::NONE);
+    assert_ne!(caret(&app), at);
+}

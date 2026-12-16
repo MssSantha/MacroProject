@@ -2505,6 +2505,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.drag_selected_text_tip",
         ));
         ui.checkbox(
+            &mut app.settings.alt_arrows_scroll_typing,
+            tr("options.alt_arrows_scroll_typing"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.alt_arrows_scroll_typing",
+            "options.alt_arrows_scroll_typing_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.select_all_same_kind_first,
             tr("options.select_all_same_kind_first"),
         )
