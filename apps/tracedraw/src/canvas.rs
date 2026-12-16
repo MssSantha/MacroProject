@@ -3120,11 +3120,8 @@ fn draw_table_cells(app: &App, painter: &Painter) {
         return;
     };
     let view = &app.view;
-    for cell in &t.cells {
-        if !e.cells.contains(&(cell.row, cell.col)) {
-            continue;
-        }
-        let r = s.transform.transform_rect_bbox(t.cell_rect(cell));
+    t.selected_cell_rects(&e.cells, |rect| {
+        let r = s.transform.transform_rect_bbox(rect);
         let sr = view.rect_to_screen(r);
         painter.rect_filled(sr, 0.0, Tokens::SELECTION.gamma_multiply(0.25));
         painter.rect_stroke(
@@ -3133,7 +3130,7 @@ fn draw_table_cells(app: &App, painter: &Painter) {
             EStroke::new(1.5, Tokens::SELECTION),
             epaint::StrokeKind::Inside,
         );
-    }
+    });
     // Caret and selection inside the active cell.
     if let Some((top, bottom, quads)) = app.cell_caret_geometry() {
         for q in quads {
