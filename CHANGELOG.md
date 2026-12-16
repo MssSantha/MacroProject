@@ -6,11 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.61.1 (2026-12-16)
+
 - Plugins: a plugin can add actions to a layer's context menu in the Objects panel (`layerCommands`), offer canvas tools that receive clicks in page coordinates and show markers and a pointer label (`canvasTools`), and installed plugins can be reloaded from their source files (PRs #5141, #5142, #5280 and #5281 by @ratmanz0000).
 - Options (off at first, shown in Advanced mode): Shift turns a guideline to any angle while it is rotated by its handle (#5847, PR #5927); Delete Empty Layers on the layer menu of the Objects panel (#5825, PR #5948); Alt+arrow keys scroll the view while typing (#5954, PR #5963); Convert to Bitmap gives the size in MB from 1 MB up (#5989, PR #6171); the colour viewer shows RGB colours through the RGB colour profile (#6064, PR #6353), all by @SofiaAFigueredo.
 - Change Case (Shift+F3): S, L, U and T pick Sentence case, lowercase, UPPERCASE and Title Case (PR #6360 by @HrshD1eux).
 - Fix: equations from an equation editor open in place from a .wmf or .emf file, when pasted and inside a .cdr: pieces of text drawn at the current position were all put on one spot, and the outlines of a picture embedded in a .cdr kept the width of its full size, a fraction bar becoming a thick black band (#5941).
-- Fix: the Shape Builder with Use Page on and only open curves selected makes the part it shows when they close in a place inside the page; a click on the page round that place made the whole page, as if it were off the selection (#6472).
+- Fix: merging overlapping parts with a drag with Use Page on and only open curves selected makes the part it shows when they close in a place inside the page; a click on the page round that place made the whole page, as if it were off the selection (#6472).
 - Fix: large .cdr drawings open within the memory budget: big compressed streams are read in blocks through temporary files instead of whole in memory, an opening failure shows a message (also from the Welcome Screen), and version 22 saves keep straight alpha in their pictures (#6198, PR #6199 by @davifontesm).
 - Fix: text in a drawing whose embedded Bold and Regular faces both declare weight 400 keeps its Regular face when the fonts are not installed; loading the embedded fonts dropped Regular as a copy of Bold (#6225, PR #6236 by @ratmanz0000).
 - Fix: Wireframe: the shape being drawn with the Rectangle, Ellipse, Polygon, Star, Spiral and other shape tools shows a one-pixel outline, as it does once drawn; zoomed in, it showed at its outline's width (#6516).
