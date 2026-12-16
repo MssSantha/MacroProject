@@ -421,6 +421,8 @@ mod wayland_copy;
 mod web;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_page;
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_arch = "wasm32"))))]
+mod portal_save;
 #[cfg(windows)]
 mod win_clipboard;
 #[cfg(windows)]
