@@ -552,6 +552,13 @@ Two options on the Edit page, off at first:
   selected characters themselves, nothing moves; a press let go without
   a drag puts the caret there
   (`selected_characters_are_dragged_to_another_place_when_asked`).
+- **Color names in the interface language** (off,
+  `color_names_translated`, #6395): the names of the built-in palettes'
+  colours show in the interface language in swatch tooltips, the name
+  list, the Color docker and the eyedropper's readout. A name counts as
+  built-in when both the name and the colour are a built-in palette's,
+  so names you give and spot inks stay as written. Palettes and drawings
+  keep the English names (`color_names::tests`).
 - **Alt+arrows scroll the view while typing** (off,
   `alt_arrows_scroll_typing`, #5954): while a text is edited, Alt with an
   arrow key scrolls the view as on the page, Alt+Shift four times as far,
