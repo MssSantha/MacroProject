@@ -8817,11 +8817,26 @@ impl CoonsPatch {
     /// The point of the patch at `(u, v)`, both 0 to 1.
     fn at(&self, u: f64, v: f64) -> Point {
         use tracedraw_core::geometry::ParamCurve;
+        self.blend(
+            u,
+            v,
+            [
+                self.top.eval(u),
+                self.bottom.eval(u),
+                self.left.eval(v),
+                self.right.eval(v),
+            ],
+        )
+    }
+
+    /// Blend the four boundary samples at `u` (top and bottom) and `v`
+    /// (left and right), and subtract the bilinear corner contribution.
+    fn blend(&self, u: f64, v: f64, [top, bottom, left, right]: [Point; 4]) -> Point {
         let (a, b, d, e) = (self.top.p0, self.top.p3, self.bottom.p0, self.bottom.p3);
-        let p = self.top.eval(u).to_vec2() * (1.0 - v)
-            + self.bottom.eval(u).to_vec2() * v
-            + self.left.eval(v).to_vec2() * (1.0 - u)
-            + self.right.eval(v).to_vec2() * u
+        let p = top.to_vec2() * (1.0 - v)
+            + bottom.to_vec2() * v
+            + left.to_vec2() * (1.0 - u)
+            + right.to_vec2() * u
             - a.to_vec2() * ((1.0 - u) * (1.0 - v))
             - b.to_vec2() * (u * (1.0 - v))
             - d.to_vec2() * ((1.0 - u) * v)
@@ -8846,7 +8861,10 @@ fn mesh_cell_parts(
     tris: &mut Vec<[MeshVertex; 3]>,
     paint: &mut dyn FnMut(&[[MeshVertex; 3]]),
 ) {
+    use tracedraw_core::geometry::ParamCurve;
+
     let mut parts = vec![(0.0f64, 1.0f64, 0.0f64, 1.0f64)];
+    let mut columns = [(0.0, Point::ZERO, Point::ZERO); MESH_LEAF_SUBDIVISIONS + 1];
     while let Some((u0, u1, v0, v1)) = parts.pop() {
         let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
         let mut pts = [Point::ZERO; 9];
@@ -8882,17 +8900,23 @@ fn mesh_cell_parts(
             continue;
         }
         let k = (k as usize).min(MESH_LEAF_SUBDIVISIONS);
+        // Top and bottom depend only on the column; left and right only on the row.
+        let columns = &mut columns[..=k];
+        for (i, column) in columns.iter_mut().enumerate() {
+            let u = u0 + (u1 - u0) * i as f64 / k as f64;
+            *column = (u, patch.top.eval(u), patch.bottom.eval(u));
+        }
         grid.clear();
         let mut ok = true;
         'part: for j in 0..=k {
             let v = v0 + (v1 - v0) * j as f64 / k as f64;
-            for i in 0..=k {
-                let u = u0 + (u1 - u0) * i as f64 / k as f64;
+            let (left, right) = (patch.left.eval(v), patch.right.eval(v));
+            for &(u, top, bottom) in columns.iter() {
                 let Some(rgba) = colour_at(u, v) else {
                     ok = false;
                     break 'part;
                 };
-                let p = patch.at(u, v);
+                let p = patch.blend(u, v, [top, bottom, left, right]);
                 grid.push(MeshVertex { x: p.x, y: p.y, rgba });
             }
         }
@@ -14937,6 +14961,58 @@ mod tests {
         assert!(longest <= 3.0 * MESH_CHORD, "{longest}");
         assert!(total > 50_000 && total < 1_000_000, "{total}");
         assert!(biggest <= MESH_TRIANGLE_BATCH + 2, "{biggest}");
+    }
+
+    #[test]
+    fn adaptive_mesh_vertices_match_direct_boundary_evaluation() {
+        use tracedraw_core::style::MeshHandle::{Down, Left, Right, Up};
+
+        let mut mesh =
+            tracedraw_core::Mesh::new(Rect::new(-73.5, 82.25, 1231.0, 1251.5), 1, 1, Color::BLACK);
+        for (node, handle, point) in [
+            (0, Right, (307.0, -109.0)),
+            (1, Down, (1143.0, 328.0)),
+            (2, Up, (102.0, 703.0)),
+            (3, Left, (831.0, 1182.0)),
+        ] {
+            mesh.nodes[node].set_handle(handle, Point::new(point.0, point.1));
+        }
+        let patch = CoonsPatch {
+            top: mesh.edge(0, 0, true).unwrap(),
+            bottom: mesh.edge(1, 0, true).unwrap(),
+            left: mesh.edge(0, 0, false).unwrap(),
+            right: mesh.edge(0, 1, false).unwrap(),
+        };
+
+        // Carry each vertex's reference index through the colour callback.
+        let expected = std::cell::RefCell::new(Vec::new());
+        let colour_at = |u, v| {
+            let mut expected = expected.borrow_mut();
+            let index = expected.len();
+            expected.push(mesh.patch_point(0, 0, u, v).unwrap());
+            Some([index as f32, 0.0, 0.0, 1.0])
+        };
+        let mut check = |triangles: &[[MeshVertex; 3]]| {
+            let expected = expected.borrow();
+            for vertex in triangles.iter().flatten() {
+                let point = expected[vertex.rgba[0] as usize];
+                assert_eq!(vertex.x.to_bits(), point.x.to_bits());
+                assert_eq!(vertex.y.to_bits(), point.y.to_bits());
+            }
+        };
+        let (mut grid, mut triangles) = (Vec::new(), Vec::new());
+        mesh_cell_parts(
+            &patch,
+            &colour_at,
+            480,
+            440,
+            &mut grid,
+            &mut triangles,
+            &mut check,
+        );
+        assert!(!triangles.is_empty());
+        assert!(expected.borrow().len() > grid.len());
+        check(&triangles);
     }
 
     /// Peak memory and time of the zoomed 30 x 30 and 10 x 10 meshes
