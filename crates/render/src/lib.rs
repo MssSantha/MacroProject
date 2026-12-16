@@ -3602,14 +3602,15 @@ impl Renderer<'_> {
             std::borrow::Cow::Owned(transform * local.as_ref())
         };
         // Long curves drawn as coarser straight pieces in the quick
-        // pictures of a moving view, when Options asks (#4925).
-        let page_path = match (self.flags.draft
+        // pictures of a moving view, when Options asks (#4925); the
+        // pieces are kept for the next ones (#6464).
+        let quick = (self.flags.draft
             && matches!(shape.kind, ShapeKind::Path { .. })
             && quick_curves::quick_curves())
-            .then(|| quick_curves::simplified(&page_path, self.screen))
-            .flatten()
-        {
-            Some(quick) => std::borrow::Cow::Owned(quick),
+        .then(|| quick_curves::simplified(&page_path, self.screen))
+        .flatten();
+        let page_path = match &quick {
+            Some(quick) => std::borrow::Cow::Borrowed(quick.as_ref()),
             None => page_path,
         };
         let Some(sk) = to_sk_path_in(self.screen, &page_path) else {
