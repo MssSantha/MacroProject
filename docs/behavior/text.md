@@ -1304,7 +1304,10 @@ style. A family name ending in a weight ("Titillium Web SemiBold",
 "Lato Light", "Semi Bold" written apart too) that no font lists is
 drawn with the family's face nearest that weight, and is not reported
 missing (the notice on opening, the Font Manager and the fonts docker
-check the family without the weight, #892). Drawn that way, through the family without the weight or a
+check the family without the weight, #892). A family name ending in
+"Regular" ("Genora Sans Regular", as a `.cdr` file names the regular face of
+a family) is that family too, found and not reported missing, drawn in its
+regular face (`tests::a_family_named_with_regular_is_the_family`). Drawn that way, through the family without the weight or a
 stand-in, the weight in the name carries on everywhere: a variable font
 draws at it on its weight axis ("Quicksand SemiBold" at 600), a family
 with only a regular face draws a weight from 600 up thickened as bold

@@ -634,6 +634,20 @@ pub fn split_weight(family: &str) -> Option<(&str, u16)> {
         .map(|w| (head2, w))
 }
 
+/// The family a name stands for when it is a family with its weight
+/// ("Titillium Web SemiBold") or with "Regular" ("Genora Sans Regular",
+/// how a `.cdr` file names a family's regular face): `None` for other
+/// names. "Regular" stays apart from [`split_weight`], which also names
+/// the faces of a family in the font bars.
+fn weight_base(family: &str) -> Option<&str> {
+    if let Some((base, _)) = split_weight(family) {
+        return Some(base);
+    }
+    let (head, last) = family.trim_end().rsplit_once(' ')?;
+    let head = head.trim_end();
+    (last.eq_ignore_ascii_case("regular") && !head.is_empty()).then_some(head)
+}
+
 /// The weight a face's PostScript name gives after its hyphen
 /// ("WeissenhofGrotesk-Bold" 700, "-Regular" 400, "-MediumItalic" 500);
 /// `None` when the name has no hyphen or no weight word there.
@@ -3291,7 +3305,7 @@ impl FontSystem {
         if self.has_exact_family(family) || self.request_offered(family) {
             return;
         }
-        let base = split_weight(family).map(|(b, _)| b);
+        let base = weight_base(family);
         for name in base.into_iter().chain(substitutes(base.unwrap_or(family))) {
             if self.has_exact_family(name) || self.request_offered(name) {
                 return;
@@ -4224,7 +4238,7 @@ impl FontSystem {
         families.iter().any(|f| f == family)
             // A face named by its family and weight ("Titillium Web
             // SemiBold") is drawn by the family.
-            || split_weight(family).is_some_and(|(base, _)| families.iter().any(|f| f == base))
+            || weight_base(family).is_some_and(|base| families.iter().any(|f| f == base))
     }
 
     /// Pick a face for a span: the family itself, else a stand-in (see
@@ -4342,7 +4356,7 @@ impl FontSystem {
         };
         let target = target_weight(family, bold);
         let weight = fontdb::Weight(target);
-        let base = split_weight(family).map(|(b, _)| b);
+        let base = weight_base(family);
         // The stand-in the user chose comes first (#936).
         let chosen = chosen.then(|| self.chosen_substitute(family)).flatten();
         let mut fams: Vec<fontdb::Family> = chosen
@@ -4452,7 +4466,7 @@ impl FontSystem {
         // A family named with its weight ("Titillium Web SemiBold") whose
         // faces are not listed under that name: the face of the family
         // nearest that weight (bold text at least bold).
-        let (base, _) = split_weight(family)?;
+        let base = weight_base(family)?;
         let q = fontdb::Query {
             families: &[fontdb::Family::Name(base)],
             weight,
@@ -13490,6 +13504,24 @@ mod tests {
             );
             assert!(fonts.add_document_fonts(&embedded).is_empty());
         }
+    }
+
+    #[test]
+    fn a_family_named_with_regular_is_the_family() {
+        // A `.cdr` file names the regular face "Genora Sans Regular"; the
+        // installed family is "Genora Sans", so it is not missing.
+        let f = system_with(&[SELAWIK]);
+        assert!(f.has_family("Selawik Regular"));
+        assert_eq!(f.substitute("Selawik Regular"), None);
+        assert_eq!(
+            f.face_for("Selawik Regular", false, false),
+            f.face_for("Selawik", false, false)
+        );
+        assert!(f.face_for("Selawik Regular", true, false).is_some());
+        assert!(!f.has_family("Missing Regular"));
+        assert!(!f.has_family("Regular"));
+        // The bars still name a regular face by its family alone.
+        assert_eq!(split_weight("Selawik Regular"), None);
     }
 
     #[test]
