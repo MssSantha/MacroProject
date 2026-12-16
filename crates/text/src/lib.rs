@@ -1778,7 +1778,7 @@ fn script_of(c: char) -> Option<u8> {
 /// A letter of a right-to-left script (Hebrew, Arabic and their forms,
 /// Syriac, Thaana, N'Ko, and the historic and newer ones in the planes
 /// above: Adlam, Hanifi Rohingya and others).
-fn right_to_left(c: char) -> bool {
+pub fn right_to_left(c: char) -> bool {
     matches!(
         c as u32,
         0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF
