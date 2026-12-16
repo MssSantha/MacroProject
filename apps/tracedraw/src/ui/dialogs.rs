@@ -2391,7 +2391,8 @@ pub(crate) fn help_ok_cancel(ui: &mut Ui, close: &mut bool) -> (bool, bool) {
 /// The keyboard in the Change Case dialog's choices (#2304): the dialog
 /// opens with the chosen one focused, so the arrows pick another at once
 /// (Up and Left the one before, Down and Right the one after, going round
-/// at the ends) and Enter applies it, as a group of options does.
+/// at the ends), S/L/U/T jump directly to Sentence, Lower, Upper and Title
+/// case, and Enter applies the chosen option.
 fn case_radio_keys(
     ui: &mut Ui,
     ids: &[egui::Id],
@@ -2411,6 +2412,32 @@ fn case_radio_keys(
     if last.is_none_or(|l| l + 1 < pass) {
         ui.memory_mut(|m| m.request_focus(chosen_id));
         return;
+    }
+    let letter = ui.input_mut(|i| {
+        if i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt {
+            return None;
+        }
+        [
+            (egui::Key::S, crate::ops2::CaseMode::Sentence),
+            (egui::Key::L, crate::ops2::CaseMode::Lower),
+            (egui::Key::U, crate::ops2::CaseMode::Upper),
+            (egui::Key::T, crate::ops2::CaseMode::Title),
+        ]
+        .into_iter()
+        .find_map(|(key, m)| i.consume_key(egui::Modifiers::NONE, key).then_some(m))
+    });
+    if let Some(target) = letter {
+        if let Some(next) = modes.iter().position(|&m| m == target) {
+            *mode = target;
+            if let Some(&next_id) = ids.get(next) {
+                ui.memory_mut(|m| {
+                    m.request_focus(next_id);
+                    m.move_focus(egui::FocusDirection::None);
+                });
+            }
+            ui.ctx().request_repaint();
+            return;
+        }
     }
     let focused = ui.memory(|m| m.focused());
     if !ids.iter().any(|id| Some(*id) == focused) {
@@ -11765,6 +11792,59 @@ pub(crate) mod tests {
         assert_eq!(mode(&app), Some(CaseMode::Sentence), "Down goes round");
         frame_texts(&ctx, &mut app, press(egui::Key::Enter));
         assert!(mode(&app).is_none(), "Enter applies and closes");
+    }
+
+    /// Pressing T, U, L or S in Change Case switches to Title, Upper,
+    /// Lower or Sentence case and moves focus to that choice; Enter then
+    /// applies it to the selected text.
+    #[test]
+    fn change_case_letter_keys_pick_the_case_and_enter_applies() {
+        use crate::ops2::CaseMode;
+        use tracedraw_core::document::ShapeKind;
+        let ctx = Context::default();
+        let mut app = App::headless();
+        tracedraw_text::install();
+        app.start_text(tracedraw_core::Point::new(20.0, 100.0), None);
+        app.text_insert("hello world");
+        let id = app.text_edit.as_ref().expect("editing").shape;
+        app.finish_text();
+        app.select(vec![id]);
+        app.dialog = Dialog::ChangeCase(CaseMode::Sentence);
+        let mode = |app: &App| match app.dialog {
+            Dialog::ChangeCase(m) => Some(m),
+            _ => None,
+        };
+        let press = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        for _ in 0..3 {
+            frame_texts(&ctx, &mut app, Vec::new());
+        }
+        frame_texts(&ctx, &mut app, press(egui::Key::U));
+        frame_texts(&ctx, &mut app, Vec::new());
+        assert_eq!(mode(&app), Some(CaseMode::Upper));
+        frame_texts(&ctx, &mut app, press(egui::Key::L));
+        frame_texts(&ctx, &mut app, Vec::new());
+        assert_eq!(mode(&app), Some(CaseMode::Lower));
+        frame_texts(&ctx, &mut app, press(egui::Key::S));
+        frame_texts(&ctx, &mut app, Vec::new());
+        assert_eq!(mode(&app), Some(CaseMode::Sentence));
+        frame_texts(&ctx, &mut app, press(egui::Key::T));
+        frame_texts(&ctx, &mut app, Vec::new());
+        assert_eq!(mode(&app), Some(CaseMode::Title));
+        frame_texts(&ctx, &mut app, press(egui::Key::Enter));
+        assert!(mode(&app).is_none(), "Enter applies and closes");
+        let text = match &app.doc().find_shape(id).expect("text").kind {
+            ShapeKind::Text { spans, .. } => tracedraw_core::spans_text(spans),
+            _ => String::new(),
+        };
+        assert_eq!(text, "Hello World");
     }
 
     /// Text > Tabs on a paragraph frame just drawn (no text yet, being
