@@ -2507,6 +2507,8 @@ fn plain_vector_outline_reach(stroke: Option<&Stroke>) -> Option<f64> {
 #[cfg(test)]
 thread_local! {
     static PATHS_DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Page-space copies made of the objects' paths (#6280).
+    static PAGE_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -3590,7 +3592,15 @@ impl Renderer<'_> {
         }
         #[cfg(test)]
         PATHS_DRAWN.with(|n| n.set(n.get() + 1));
-        let page_path = transform * local.as_ref();
+        // An object with no transform is on the page as stored: its own
+        // path, with no page-space copy made of it (#6280).
+        let page_path = if transform == Affine::IDENTITY {
+            local
+        } else {
+            #[cfg(test)]
+            PAGE_COPIES.with(|n| n.set(n.get() + 1));
+            std::borrow::Cow::Owned(transform * local.as_ref())
+        };
         // Long curves drawn as coarser straight pieces in the quick
         // pictures of a moving view, when Options asks (#4925).
         let page_path = match (self.flags.draft
@@ -3599,7 +3609,7 @@ impl Renderer<'_> {
             .then(|| quick_curves::simplified(&page_path, self.screen))
             .flatten()
         {
-            Some(quick) => quick,
+            Some(quick) => std::borrow::Cow::Owned(quick),
             None => page_path,
         };
         let Some(sk) = to_sk_path_in(self.screen, &page_path) else {
@@ -3857,7 +3867,7 @@ impl Renderer<'_> {
                     merged_paths = m;
                     (&*merged_paths.0, &merged_paths.1)
                 }
-                None => (&page_path, &sk),
+                None => (page_path.as_ref(), &sk),
             };
             let (mut paint, sk_stroke) = self.stroke_paint(stroke, transform);
             paint.blend_mode = self.blend_for(shape.overprint_outline);
@@ -18359,6 +18369,53 @@ mod culling_tests {
         let (doc, page) = doc_of(vec![group(1.0)]);
         render_page_whole(&doc, page, &whole, None).expect("render");
         assert_eq!(PATHS_DRAWN.with(|n| n.get()), 400);
+    }
+
+    /// #6280: a curve with no transform is drawn from its own stored
+    /// path, with no page-space copy made of it; a moved one is copied
+    /// moved, and both draw the same.
+    #[test]
+    fn a_curve_with_no_transform_is_drawn_from_its_own_path() {
+        let curve = |transform: Affine| {
+            let mut path = BezPath::new();
+            path.move_to((10.0, 10.0));
+            path.curve_to((40.0, 0.0), (60.0, 90.0), (90.0, 80.0));
+            path.line_to((20.0, 70.0));
+            path.close_path();
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(1),
+                ShapeKind::Path { path, closed: true },
+            );
+            s.fill = tracedraw_core::Fill::Solid(tracedraw_core::Color::BLACK);
+            s.stroke = Some(tracedraw_core::Stroke::new(
+                tracedraw_core::Color::BLACK,
+                1.0,
+            ));
+            s.transform = transform;
+            s
+        };
+        let opts = RenderOptions {
+            width: 100,
+            height: 100,
+            ..RenderOptions::default()
+        };
+        let draw = |s: Shape| {
+            let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+            let page = doc.pages[0].id;
+            doc.pages[0].layers[0].shapes = vec![s];
+            PAGE_COPIES.with(|n| n.set(0));
+            let pm = render_page_whole(&doc, page, &opts, None).expect("render");
+            (pm, PAGE_COPIES.with(|n| n.get()))
+        };
+        let (still, copies) = draw(curve(Affine::IDENTITY));
+        assert_eq!(copies, 0);
+        let mut moved = curve(Affine::translate((5.0, 0.0)));
+        if let ShapeKind::Path { path, .. } = &mut moved.kind {
+            path.apply_affine(Affine::translate((-5.0, 0.0)));
+        }
+        let (same, copies) = draw(moved);
+        assert_eq!(copies, 1);
+        assert_eq!(still.data(), same.data());
     }
 
     /// A clip frame's contents are put together on a layer the size of

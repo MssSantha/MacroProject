@@ -16,6 +16,7 @@ full, row-by-row status.
 - Fountain fills: dithering skips the blocks where it would change no pixel (#6276, PR #6330 by @davifontesm).
 - Mesh fills: each edge curve of a patch is worked out once per row or column instead of once per point (#6278, PR #6332 by @davifontesm).
 - Drawing: a rectangle, ellipse or polygon with a contour and a flat drop shadow is left out of the screen bands it does not reach (#6297, PR #6357 by @SofiaAFigueredo).
+- Drawing: a curve with no transform is drawn from its own stored path, with no page-space copy made of it each time it is drawn (#6280).
 - Fix: artwork on the facing page of a spread stays visible after turning to another spread and back (#6307, PR #6377 by @davifontesm).
 - Fix: .cdr (version 26): master page objects placed by the page size when the first page is turned, pictures inside vector patterns keep their transparency, scaled photographs are cropped, an empty pattern transparency no longer hides a group, and what lies on a guides layer is drawn in the guide colour (PR #6312 by @0xpraet0rian).
 - Fix: a font named "<family> Regular" in a .cdr is the installed family, not a missing font (PR #6354 by @JeelDadhania).
