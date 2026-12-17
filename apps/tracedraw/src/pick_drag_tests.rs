@@ -9292,6 +9292,57 @@ fn space_ends_a_freehand_line_at_the_pointer() {
     assert!((last - want).hypot() < 0.05, "{last:?} vs {want:?}");
 }
 
+/// The Text tool snaps: the pointer shows where a text would start, and
+/// a paragraph frame's corners land on the grid (#6581).
+#[test]
+fn the_text_tool_snaps_its_frame_and_shows_the_mark() {
+    use crate::snap_points::SnapMode;
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.snap.off = false;
+    app.snap.grid = true;
+    app.snap.objects = false;
+    app.snap.guides = false;
+    app.snap.page = false;
+    let mut metadata = app.doc().metadata.clone();
+    metadata.rulers.origin_y = 10.0;
+    app.run(tracedraw_core::Command::SetMetadata { metadata });
+    app.set_tool(Tool::Text);
+    let from = app.view.to_screen(Point::new(120.3, 140.2));
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(from)],
+        Modifiers::NONE,
+    );
+    let mark = app.snap_mark.get().expect("a snap mark before the press");
+    assert_eq!(mark.mode, SnapMode::Grid);
+    let to = app.view.to_screen(Point::new(159.8, 170.3));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    let id = app
+        .text_edit
+        .as_ref()
+        .map(|t| t.shape)
+        .expect("a new frame");
+    let kind = app.doc().find_shape(id).map(|s| s.kind.clone());
+    let Some(ShapeKind::Text {
+        origin,
+        frame: Some(size),
+        ..
+    }) = kind
+    else {
+        panic!("not a paragraph frame: {kind:?}");
+    };
+    assert!(
+        (origin - Point::new(120.0, 140.0)).hypot() < 1e-6,
+        "{origin:?}"
+    );
+    assert!(
+        (size.width - 40.0).abs() < 1e-6 && (size.height - 30.0).abs() < 1e-6,
+        "{size:?}"
+    );
+}
+
 #[test]
 fn the_snap_mark_shows_before_the_first_node_of_a_freehand_line() {
     // #1538: the point the line would start at was snapped but not marked.

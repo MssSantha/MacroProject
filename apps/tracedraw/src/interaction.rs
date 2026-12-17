@@ -4043,6 +4043,16 @@ impl App {
             // Anywhere else the cell being edited lets go.
             self.table_edit = None;
         }
+        // Off the text being edited the pointer shows where a new text
+        // would snap, as the drawing tools show it (#6581).
+        if matches!(self.drag, Drag::None)
+            && !acts
+            && !response.dragged()
+            && self.text_edit.is_none()
+            && self.snap_enabled()
+        {
+            let _ = self.snap_point(p);
+        }
         let on_edited = acts
             && self
                 .text_edit
@@ -4082,15 +4092,22 @@ impl App {
                 if self.text_edit.is_some() {
                     self.finish_text();
                 }
+                // The frame's corners snap as a rectangle's do (#6581).
+                let start = self.snap_point(p);
                 self.drag = Drag::TextFrame {
-                    start: p,
-                    current: p,
+                    start,
+                    current: start,
                 };
             }
         }
         if response.dragged_by(PointerButton::Primary) {
             match &mut self.drag {
-                Drag::TextFrame { current, .. } => *current = p,
+                Drag::TextFrame { .. } => {
+                    let q = self.snap_point(p);
+                    if let Drag::TextFrame { current, .. } = &mut self.drag {
+                        *current = q;
+                    }
+                }
                 Drag::TextSelect => {
                     if let Some(idx) = self.text_hit_char(p) {
                         self.text_set_caret_at(idx, true);
