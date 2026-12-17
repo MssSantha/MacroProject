@@ -18047,9 +18047,10 @@ fn the_edit_fill_eyedropper_picks_a_colour_from_the_drawing() {
     use crate::ui::dialogs::Dialog;
     use tracedraw_core::{Color, Fill};
     let (ctx, mut app, rect) = setup();
-    let red = Color::rgb8(220, 20, 20);
+    // Blue, so its hue is not the white fill's (#6643).
+    let picked = Color::rgb8(20, 120, 220);
     app.select(vec![rect]);
-    app.apply_fill(Fill::Solid(red));
+    app.apply_fill(Fill::Solid(picked));
     let other = app
         .new_shape(ShapeKind::Rect {
             rect: Rect::new(100.0, 10.0, 150.0, 40.0),
@@ -18070,7 +18071,9 @@ fn the_edit_fill_eyedropper_picks_a_colour_from_the_drawing() {
     let Dialog::EditFill(st) = &app.dialog else {
         panic!("the dialog stays open: {:?}", app.dialog);
     };
-    assert_eq!(st.fill, Fill::Solid(red));
+    assert_eq!(st.fill, Fill::Solid(picked));
+    // The viewer turns to the picked colour's hue (#6643).
+    assert_eq!(st.hue, crate::ui::color_picker::viewer_point(picked).0);
     assert_eq!(app.selection, vec![other], "no tool took the click");
     let _ = revision;
     // Esc stops a pick and leaves the dialog open.
