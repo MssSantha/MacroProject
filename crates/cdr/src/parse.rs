@@ -8947,17 +8947,32 @@ fn text_on(
 /// (the 24 bytes per letter) giving the same places; the two texts of
 /// the version 21 file of 2026-10-11 have their middles there.
 fn text_starts_at_offset(page_path: BezPath, fitted: &OnPathText) -> bool {
-    let (Some(s), Some(pb)) = (fitted.settings, fitted.page_box) else {
+    match fitted.settings {
+        Some(s) if s.placement == 4 => {}
+        _ => return false,
+    }
+    let Some((back, on, total, closed)) = baseline_in_box(page_path, fitted) else {
         return false;
     };
-    if s.placement != 4 {
+    if back + on >= 0.99 * total && closed {
         return false;
     }
+    back < 0.25 * (back + on)
+}
+
+/// How far the baseline the settings of `fitted` put on `page_path`
+/// stays inside the fitted text's box (2 % to spare) back from the point
+/// its offset names and on from it, the baseline's length and whether
+/// it is closed. `None` without settings or a box.
+fn baseline_in_box(page_path: BezPath, fitted: &OnPathText) -> Option<(f64, f64, f64, bool)> {
+    let (Some(_), Some(pb)) = (fitted.settings, fitted.page_box) else {
+        return None;
+    };
     let (tp, _, at) = text_on(page_path, fitted, 1.0, false);
     let base = tp.baseline();
     let total = base.length();
     if total <= 0.0 {
-        return false;
+        return None;
     }
     let grow = 1.0 + 0.02 * pb.width().max(pb.height());
     let b = pb.inflate(grow, grow);
@@ -8977,11 +8992,34 @@ fn text_starts_at_offset(page_path: BezPath, fitted: &OnPathText) -> bool {
         }
         d
     };
-    let (back, on) = (run(-1.0), run(1.0));
-    if back + on >= 0.99 * total && base.is_closed() {
-        return false;
+    Some((run(-1.0), run(1.0), total, base.is_closed()))
+}
+
+/// Before version 16 the file's settings of a fitted text are not read
+/// (offset 0, no distance). When the text's box on the page holds the
+/// path's start with the baseline running well into the box both ways
+/// from it, the text has its middle there, as a text centred on the top
+/// of a circle (#6573: it was laid from the top on, round the circle's
+/// right side); the settings to fit it so. `None` otherwise: the text
+/// starts at the path's start, as before.
+fn middle_at_path_start(page_path: BezPath, fitted: &OnPathText) -> Option<OnPathText> {
+    if fitted.settings.is_some() {
+        return None;
     }
-    back < 0.25 * (back + on)
+    let centred = OnPathText {
+        settings: Some(text::PathSettings {
+            placement: 4,
+            offset: 0,
+            distance: 0,
+            mirror_h: false,
+            mirror_v: false,
+        }),
+        page_box: fitted.page_box,
+    };
+    let (back, on, total, _) = baseline_in_box(page_path, &centred)?;
+    let both = back + on;
+    (both > 0.0 && both < 0.99 * total && back >= 0.25 * both && on >= 0.25 * both)
+        .then_some(centred)
 }
 
 /// The curve among `curves` that a fitted text (`shapes[text]`) follows:
@@ -9288,6 +9326,8 @@ fn fit_text(t: &mut Shape, curve: &Shape, fitted: &OnPathText) -> bool {
     let det = t.transform.determinant();
     let to_local = Affine::translate(-origin.to_vec2()) * t.transform.inverse();
     let on_page = text_path_of(curve);
+    let centred = middle_at_path_start(on_page.clone(), fitted);
+    let fitted = centred.as_ref().unwrap_or(fitted);
     let from_start = text_starts_at_offset(on_page.clone(), fitted);
     let path = to_local * on_page;
     let (tp, fitted_align, _) = text_on(path, fitted, 1.0 / det.abs().sqrt(), from_start);
@@ -20330,6 +20370,70 @@ pub(crate) mod tests {
             page_box: Some(Rect::new(400.0, 400.0, 420.0, 410.0)),
         };
         assert!(anchored_path_for_text(&shapes, &curves, &far, cap).is_none());
+    }
+
+    /// #6573: before version 16 the fitted text's settings are not read.
+    /// A text whose box holds the circle's start with the baseline running
+    /// well into it both ways has its middle there (the text centred on
+    /// the top of a circle); one whose box runs on from the start begins
+    /// there, as before.
+    #[test]
+    fn an_old_fitted_text_centred_on_the_path_start_keeps_its_middle_there() {
+        use tracedraw_core::document::{ParagraphStyle, TextSpan};
+        use tracedraw_core::ShapeId;
+        let circle = Shape::new(
+            ShapeId(1),
+            ShapeKind::Ellipse {
+                rect: Rect::new(200.0, 200.0, 400.0, 400.0),
+                arc: None,
+            },
+        );
+        let text = || {
+            Shape::new(
+                ShapeId(2),
+                ShapeKind::Text {
+                    spans: vec![TextSpan::new("Einladung", "Arial", 40.0)],
+                    origin: Point::ZERO,
+                    frame: None,
+                    align: TextAlign::Left,
+                    para: ParagraphStyle::default(),
+                    on_path: None,
+                },
+            )
+        };
+        let start = text_path_of(&circle)
+            .elements()
+            .first()
+            .and_then(|el| el.end_point())
+            .expect("a start");
+        let aligned = |page_box: Rect| {
+            let mut t = text();
+            let fitted = OnPathText {
+                settings: None,
+                page_box: Some(page_box),
+            };
+            assert!(fit_text(&mut t, &circle, &fitted));
+            match t.kind {
+                ShapeKind::Text { align, .. } => align,
+                _ => unreachable!(),
+            }
+        };
+        // A box over the start, as wide each way.
+        let both = Rect::new(
+            start.x - 60.0,
+            start.y - 15.0,
+            start.x + 60.0,
+            start.y + 20.0,
+        );
+        assert_eq!(aligned(both), TextAlign::Center);
+        // A box from the start on along the path only.
+        let on = Rect::new(
+            start.x - 2.0,
+            start.y - 15.0,
+            start.x + 80.0,
+            start.y + 40.0,
+        );
+        assert_eq!(aligned(on), TextAlign::Left);
     }
 
     /// #4818: a text stretched sideways and fitted to a circle keeps its
