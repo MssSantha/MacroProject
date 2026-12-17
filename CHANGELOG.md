@@ -39,6 +39,7 @@ full, row-by-row status.
 - Area Fill: a live area dragged, turned or resized on its own away from its area becomes an ordinary object where it was put, instead of taking the shape of the area it was dropped on and leaving pieces beside it; moved with the lines round it, it stays live (#6526).
 - PDF and `.ai` files open under their own file's name in the tab and the title bar; they opened under the title stored inside the file, the name of the drawing it was exported from, so ten PDFs exported from one drawing all opened under the same name (#6614).
 - `.cdr` saving (version 16 and later): graded transparency keeps where its run lies in the record of its greys, as files of the program that reads them hold it, and version 16 to 26 uniform transparency holds the value those files have before its amount; objects with a graded or uniform transparency opened solid in that program (#6407).
+- The drop shadow of a picture drawn smaller than its pixels is cast from the reduced copy shown, as the picture is; it was cast from the whole picture, so a page of large photos with shadows kept every photo's full pixels in memory and grew slow to edit, and a picture with fine see-through detail cast a speckled shadow (#6411).
 - Linux (X11): a failing connection to the display while the window's position is read no longer closes the program with an error report; the last position known is used (#6468).
 
 ## 0.61.1 (2026-12-16)
