@@ -2396,8 +2396,15 @@ impl Raster {
                 if let Some(pieces) = self.cover_with_resident_tiles(&key, vt, screen, ppp) {
                     let (texture, at, _) = *pieces.first()?;
                     self.resident_tiles = pieces;
+                    // The view rests on these tiles as on a picture: the
+                    // backdrop is drawn once it has rested (#6523). Each
+                    // frame set the rest back, so a large drawing, shown
+                    // from its tiles at rest, never had a backdrop, and a
+                    // zoom out or a long pan showed bare paper.
+                    let same = self.requested_picture.as_ref() == Some(&key);
+                    let now = ctx.input(|i| i.time);
+                    self.rested = self.rested.filter(|_| same).or(Some(now));
                     self.requested_picture = Some(key);
-                    self.rested = None;
                     if let Some(job) = self.job.take() {
                         job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
@@ -3903,6 +3910,75 @@ mod tests {
         assert!(raster.cover_with_resident_tiles(&requested, shifted_grid, window, ppp).is_none());
     }
 
+
+    /// #6523: a large drawing shown at rest from its resident tiles gets
+    /// its backdrop once the view has rested, as a picture does: the
+    /// tiles set the rest back every frame, so no backdrop was ever drawn
+    /// and a zoom out or a long pan showed bare paper where the tiles did
+    /// not reach.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_view_resting_on_resident_tiles_gets_its_backdrop() {
+        use std::sync::Arc;
+        use tracedraw_core::geometry::Size;
+        use tracedraw_core::{Shape, ShapeKind};
+
+        static TURNS: Turns = Turns::new();
+        let ctx = Context::default();
+        let ppp = 1.25_f32;
+        ctx.set_pixels_per_point(ppp);
+        let mut doc = Document::new("resting tiles", Size::new(100.0, 80.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        doc.layer_mut(layer).expect("layer").shapes.extend((1..=4096).map(|id| {
+            Shape::new(ShapeId(id), ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 1.0, 1.0),
+                radius: 0.0, corners: None,
+            })
+        }));
+        let doc = Arc::new(doc);
+        let view = View { zoom: 1.0, origin: egui::pos2(0.0, 40.0) };
+        let window = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 40.0));
+        let key = Key {
+            viewport_grid: Some(ppp.to_bits()), revision: 1, page, zoom: view.zoom,
+            offset: view.origin.to_vec2(), size: (40, 50), preview: None, wireframe: false,
+            simulate_overprints: false, complex_effects: true, proof: false, focus: None, pixels: None,
+        };
+        let make = |x: f32, color| {
+            let area = Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(32.0, 40.0));
+            let texture = ctx.load_texture("retained half", ColorImage::filled([40, 50], color),
+                TextureOptions::NEAREST);
+            let mut level = Level::new(key.clone(), texture, view.visible_page_rect(area), true);
+            level.exact_tiles = true;
+            level
+        };
+        let mut raster = Raster {
+            snapshot: Some(doc.clone()),
+            levels: vec![make(0.0, egui::Color32::GREEN), make(32.0, egui::Color32::BLUE)],
+            // The picture the tiles were kept from.
+            texture: Some(ctx.load_texture("picture", ColorImage::filled([80, 50],
+                egui::Color32::WHITE), TextureOptions::NEAREST)),
+            turns: Some(&TURNS),
+            ..Default::default()
+        };
+        let area = tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 80.0);
+        for (k, time) in [0.0, 0.2, 1.0, 1.2].into_iter().enumerate() {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let mut frame = ctx.run_ui(input, |ui| {
+                assert!(raster.texture(ui.ctx(), &doc, page, &view, window, None, 1,
+                    false, false, true, false, None, None).is_some());
+                assert!(!raster.resident_tiles().is_empty(), "frame {k}: shown from its tiles");
+                let _ = raster.backdrop(ui.ctx(), &doc, page, area, &view, window, 1,
+                    false, false, true, false);
+            });
+            frame.textures_delta.clear();
+        }
+        assert_eq!(raster.render_count(), 0, "the tiles are shown, nothing is rendered");
+        assert!(
+            raster.backdrop_drawing() || raster.has_backdrop(1),
+            "the backdrop is drawn once the view has rested on its tiles"
+        );
+    }
 
     #[test]
     fn the_zoom_budget_waits_to_expand_and_gives_space_back_at_once() {
