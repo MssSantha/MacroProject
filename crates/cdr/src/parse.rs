@@ -940,6 +940,9 @@ struct Ctx<'a> {
     /// frame's number (`spnd`) to the number of the frame holding the
     /// text and its place in the run (#4104, #2018).
     text_chains: HashMap<u32, (u32, usize)>,
+    /// The columns of each frame a text runs on into, by its number, from
+    /// the frame list of the text's record (#6639).
+    chain_columns: HashMap<u32, (u32, f64)>,
     /// The paragraph frames read, with their numbers, to mark the runs
     /// once every frame is read.
     frame_shapes: Vec<(u32, tracedraw_core::ShapeId)>,
@@ -1042,6 +1045,7 @@ impl<'a> Ctx<'a> {
             spnd_shapes: HashMap::new(),
             spids: HashMap::new(),
             text_chains: HashMap::new(),
+            chain_columns: HashMap::new(),
             frame_shapes: Vec::new(),
             pending_frame_number: None,
 
@@ -1453,6 +1457,12 @@ pub(crate) fn parse_document_kept_data(
             if let Some(s) = doc.find_shape_mut(id) {
                 s.data.retain(|(k, _)| k != FLOW_KEY);
                 s.data.push((FLOW_KEY.to_string(), format!("{head}:{place}")));
+                if let (Some((cols, gap)), ShapeKind::Text { para, .. }) =
+                    (ctx.chain_columns.get(&n).copied(), &mut s.kind)
+                {
+                    para.columns = cols;
+                    para.gutter = gap * 25.4 / 254000.0;
+                }
             }
         }
     }
@@ -3106,6 +3116,17 @@ impl<'a> Ctx<'a> {
         if let (Some(head), true) = (frame_number, parsed.frame_ids.len() > 1) {
             for (place, n) in parsed.frame_ids.iter().enumerate() {
                 self.text_chains.insert(*n, (head, place));
+                // Each frame keeps columns of its own, listed with it in
+                // the record of the frame the text starts in; the frames
+                // it ran on into opened with one column each (#6639).
+                if let Some(c) = parsed
+                    .frame_styles
+                    .get(place)
+                    .and_then(|s| s.as_deref())
+                    .and_then(text::frame_columns)
+                {
+                    self.chain_columns.insert(*n, c);
+                }
             }
         }
         self.pending_on_path = parsed.on_path.then_some(OnPathText {
