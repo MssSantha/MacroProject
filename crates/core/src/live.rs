@@ -1608,8 +1608,10 @@ impl Shape {
                     .iter()
                     .filter(|c| !c.is_empty_path())
                     .map(|c| {
+                        // Into the group's parent space, a blend's end and
+                        // path with it (#6650).
                         let mut c = c.clone();
-                        c.transform_by(self.transform);
+                        c.absorb(self.transform);
                         c.visual_bounds()
                     })
                     .reduce(|a, b| a.union(b))
@@ -4972,6 +4974,34 @@ pub fn carry_effects<'a>(effects: impl IntoIterator<Item = &'a mut Effect>, t: A
             // A line is the same turned half a turn.
             *angle = angle.rem_euclid(180.0);
             *center = p;
+        }
+    }
+}
+
+/// Carry what a blend holds in the space its object lives in (the copy
+/// of its end object, its path, its bend) into another space, `t` mapping
+/// the old space into the new: as an object leaves its group for the
+/// group's parent (Ungroup), or is placed on the page to be picked or
+/// measured. Left in the group's space, a copied group of a blend along a
+/// path moved off the original had its steps picked and boxed where the
+/// original lies, and ungrouped it drew them there (#6650, #6633).
+pub fn carry_effect_space<'a>(effects: impl IntoIterator<Item = &'a mut Effect>, t: Affine) {
+    if t == Affine::IDENTITY {
+        return;
+    }
+    for e in effects {
+        if let Effect::Blend {
+            end, path, options, ..
+        } = e
+        {
+            end.absorb(t);
+            if let Some(p) = path {
+                *p = t * p.clone();
+            }
+            if let Some(b) = &mut options.bend {
+                let [a, bb, c, d, _, _] = t.as_coeffs();
+                *b = Vec2::new(a * b.x + c * b.y, bb * b.x + d * b.y);
+            }
         }
     }
 }

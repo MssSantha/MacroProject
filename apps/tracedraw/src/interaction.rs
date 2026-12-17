@@ -1055,8 +1055,11 @@ impl App {
             if s.transform == Affine::IDENTITY {
                 self.shape_hit_in(c, p, tol, depth)
             } else {
+                // Placed on the page, a blend's end and path with it: left
+                // in the group's space, the steps of a copied blend along a
+                // path were picked where the original lies (#6650).
                 let mut c = c.clone();
-                c.transform_by(s.transform);
+                c.absorb(s.transform);
                 self.shape_hit_in(&c, p, tol, depth)
             }
         };
