@@ -2812,12 +2812,23 @@ impl Raster {
                 .as_ref()
                 .is_some_and(|old| old.same_but_view(&key, true));
             // Tile rows use the exact physical grid even on the first view.
-            let (bands_tx, bands) = if !tiled_viewport && (self.follows_zoom || !same_drawing || fine_pass) {
+            let (bands_tx, mut bands) = if !tiled_viewport && (self.follows_zoom || !same_drawing || fine_pass) {
                 (None, None)
             } else {
                 let (t, r) = std::sync::mpsc::channel();
                 (Some(t), Some(r))
             };
+            // A large page is drawn in tiles, a row of them at a time, and
+            // the rows still put the picture together; but over a picture
+            // of the drawing before a change they are not shown as they
+            // come, as for a smaller page (#3562): the page showed white
+            // and dark strips and a new colour in bands for seconds after
+            // a fill or a resize (#6623). The last picture stays until the
+            // new one is whole. The first picture of a page, with nothing
+            // under it, still comes a row at a time.
+            if tiled_viewport && self.key.is_some() && !same_drawing {
+                bands = None;
+            }
             if self.progressive_page.as_ref().is_some_and(|p| !p.matches(&doc, page)) {
                 self.progressive_page = None;
             }
@@ -3834,6 +3845,73 @@ mod tests {
         assert_eq!(job.size, (400, 300));
         assert!(job.bands.is_some());
         assert!(job.fine);
+    }
+
+    /// #6623: on a large page drawn in tiles, the picture after a change
+    /// of the drawing is not shown a row at a time over the picture from
+    /// before it (white and dark strips, a new colour in bands): it comes
+    /// whole. A view moved over the same drawing still comes in rows.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_change_to_a_large_page_comes_whole_over_the_last_picture() {
+        use tracedraw_core::geometry::{Rect as PageRect, Size};
+        use tracedraw_core::{Shape, ShapeKind};
+
+        static TURNS: Turns = Turns::new();
+        let mut doc = Document::new("large change", Size::new(100.0, 80.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        doc.layer_mut(layer).expect("layer").shapes.extend((1..=4096).map(|id| {
+            Shape::new(ShapeId(id), ShapeKind::Rect {
+                rect: PageRect::new(0.0, 0.0, 1.0, 1.0),
+                radius: 0.0,
+                corners: None,
+            })
+        }));
+        let first = std::sync::Arc::new(doc.clone());
+        doc.layer_mut(layer).expect("layer").shapes[0].fill =
+            tracedraw_core::Fill::Solid(tracedraw_core::Color::BLACK);
+        let changed = std::sync::Arc::new(doc);
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 240.0));
+        let mut raster = Raster {
+            snapshot: Some(first.clone()),
+            turns: Some(&TURNS),
+            ..Default::default()
+        };
+        let pass = |raster: &mut Raster, doc: &std::sync::Arc<Document>, revision: u64, x: f32| {
+            raster.snapshot = Some(doc.clone());
+            let view = View { zoom: 1.0, origin: egui::pos2(x, 240.0) };
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                raster.texture(ui.ctx(), doc, page, &view, rect, None, revision, false, false,
+                    true, false, None, None);
+            });
+            out.textures_delta.clear();
+        };
+        let wait = |raster: &mut Raster, doc: &std::sync::Arc<Document>, revision: u64, x: f32| {
+            for _ in 0..1000 {
+                if raster.job.is_none() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                pass(raster, doc, revision, x);
+            }
+            panic!("the render ends");
+        };
+        pass(&mut raster, &first, 1, 0.0);
+        assert!(raster.job.as_ref().expect("first picture").bands.is_some());
+        wait(&mut raster, &first, 1, 0.0);
+        assert!(raster.texture.is_some());
+        pass(&mut raster, &changed, 2, 0.0);
+        let job = raster.job.as_ref().expect("the change on its thread");
+        assert!(job.bands.is_none(), "a change comes whole");
+        wait(&mut raster, &changed, 2, 0.0);
+        assert_eq!(raster.key.as_ref().map(|k| k.revision), Some(2));
+        pass(&mut raster, &changed, 2, -64.0);
+        if let Some(job) = raster.job.as_ref() {
+            assert!(job.bands.is_some(), "a moved view comes in rows");
+        }
+        wait(&mut raster, &changed, 2, -64.0);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
