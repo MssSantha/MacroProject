@@ -26,6 +26,7 @@ full, row-by-row status.
 - Multipage View: a click on a menu row, a dialog or a bar lying over another page no longer makes that page current first, so Delete Page and Rename Page act on the page picked, not the one beneath the menu (#6534, #6535).
 - Text tool: a paragraph frame dragged out snaps its corners to the grid, guidelines, the page and objects, and the pointer shows the snap mark before the press, as with the drawing tools; only a click snapped, and with no mark (#6581).
 - WMF export: a picture inside a clip frame is cut to the frame, an elliptical or curved frame too, by clip rectangles round the frame's outline; it went out whole, spilling past the frame (#6600).
+- PDF and .ai import: a gradient that fades out through a transparency mask which also hides what lies outside it keeps its fade; it came in solid, as a hard band of colour (#6575).
 - Area Fill: a live area dragged, turned or resized on its own away from its area becomes an ordinary object where it was put, instead of taking the shape of the area it was dropped on and leaving pieces beside it; moved with the lines round it, it stays live (#6526).
 - PDF and `.ai` files open under their own file's name in the tab and the title bar; they opened under the title stored inside the file, the name of the drawing it was exported from, so ten PDFs exported from one drawing all opened under the same name (#6614).
 
