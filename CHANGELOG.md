@@ -21,6 +21,7 @@ full, row-by-row status.
 - Shape tool: corners chosen on curves stay chosen once a drag of a corner ring rounds them, so the next drag rounds them all again, as on rectangles; the drag left no corner chosen, and the next one rounded the corner dragged alone (#6551).
 - Multipage View: a click on a menu row, a dialog or a bar lying over another page no longer makes that page current first, so Delete Page and Rename Page act on the page picked, not the one beneath the menu (#6534, #6535).
 - Text tool: a paragraph frame dragged out snaps its corners to the grid, guidelines, the page and objects, and the pointer shows the snap mark before the press, as with the drawing tools; only a click snapped, and with no mark (#6581).
+- WMF export: a picture inside a clip frame is cut to the frame, an elliptical or curved frame too, by clip rectangles round the frame's outline; it went out whole, spilling past the frame (#6600).
 - Area Fill: a live area dragged, turned or resized on its own away from its area becomes an ordinary object where it was put, instead of taking the shape of the area it was dropped on and leaving pieces beside it; moved with the lines round it, it stays live (#6526).
 
 ## 0.61.1 (2026-12-16)
