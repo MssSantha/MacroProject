@@ -36924,3 +36924,25 @@ fn alt_arrows_scroll_the_view_while_typing() {
     press(&mut app, egui::Key::ArrowLeft, Modifiers::NONE);
     assert_ne!(caret(&app), at);
 }
+
+/// #6636: Rename Page opens with the page's name focused and selected,
+/// so typing replaces it at once; it had to be clicked into and selected
+/// first.
+#[test]
+fn rename_page_opens_with_the_name_selected() {
+    let (ctx, mut app, _) = setup();
+    app.dialog = crate::ui::dialogs::Dialog::RenamePage {
+        name: "Page 1".into(),
+    };
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::Text("Cover".into())],
+        Modifiers::NONE,
+    );
+    let crate::ui::dialogs::Dialog::RenamePage { name } = &app.dialog else {
+        panic!("the dialog stays open: {:?}", app.dialog);
+    };
+    assert_eq!(name, "Cover");
+}
