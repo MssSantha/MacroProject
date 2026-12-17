@@ -2395,6 +2395,64 @@ fn alt_click_takes_the_object_behind_the_front_one_at_once() {
     assert!(!app.rotate_mode);
 }
 
+/// Ordering several objects keeps their order among themselves (#6585):
+/// To Back of Page on objects already at the bottom changed nothing
+/// visible only when an object lay beneath them; with none, the ones
+/// picked after the first went beneath it one by one, turning the order
+/// round. To front and one forward or back move them as one run too.
+#[test]
+fn ordering_several_objects_keeps_their_order_among_themselves() {
+    let (_ctx, mut app, first) = setup();
+    let mk = |app: &mut App, x: f64| {
+        app.new_shape(ShapeKind::Rect {
+            rect: Rect::new(x, 10.0, x + 20.0, 30.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect")
+    };
+    let layer = app.doc().locate(first).expect("first").0;
+    let order = |app: &App| -> Vec<_> {
+        let shapes = &app.doc().layer(layer).unwrap().shapes;
+        shapes.iter().map(|s| s.id).collect()
+    };
+    // Only the four made here on the layer.
+    let others = order(&app);
+    app.select(others);
+    app.delete_selection();
+    let a = mk(&mut app, 0.0);
+    let b = mk(&mut app, 10.0);
+    let c = mk(&mut app, 20.0);
+    let x = mk(&mut app, 30.0);
+    assert_eq!(order(&app), vec![a, b, c, x]);
+    for picked in [vec![a, b, c], vec![c, b, a], vec![b, a, c], vec![c, a, b]] {
+        // Already at the bottom: nothing moves, whatever the picking order.
+        app.select(picked.clone());
+        app.order_page(false);
+        assert_eq!(order(&app), vec![a, b, c, x], "{picked:?}");
+        app.order(3);
+        assert_eq!(order(&app), vec![a, b, c, x], "{picked:?}");
+        // To the front and back again, in their order.
+        app.order(0);
+        assert_eq!(order(&app), vec![x, a, b, c], "{picked:?}");
+        app.order(0);
+        assert_eq!(order(&app), vec![x, a, b, c], "{picked:?}");
+        app.order_page(false);
+        assert_eq!(order(&app), vec![a, b, c, x], "{picked:?}");
+        // One forward: the run passes x; one back: back again.
+        app.order(1);
+        assert_eq!(order(&app), vec![x, a, b, c], "{picked:?}");
+        app.order(1);
+        assert_eq!(order(&app), vec![x, a, b, c], "{picked:?}");
+        app.order(2);
+        assert_eq!(order(&app), vec![a, b, c, x], "{picked:?}");
+    }
+    // Two of them apart: each goes one step, keeping its place.
+    app.select(vec![c, a]);
+    app.order(1);
+    assert_eq!(order(&app), vec![b, a, x, c]);
+}
+
 /// Alt+drag selects by touching also when it starts over an object that
 /// is not selected, such as a background under the objects (it moved
 /// that object instead), with the Pick and the Freehand Pick tools

@@ -9993,26 +9993,83 @@ impl App {
     }
 
     /// The moves of [`Self::order`]: 0 to the front of the layer, 1 one
-    /// forward, 2 one back, else to the back.
+    /// forward, 2 one back, else to the back. The selected objects of a
+    /// layer keep their order among themselves: to the back the lowest
+    /// goes first to the very bottom, the next just above it, and so on.
+    /// Moved one by one in the order they were picked, objects already at
+    /// the bottom stayed while the others went beneath them one after the
+    /// other, turning their order round (#6585).
     fn order_commands(&self, op: u8) -> Vec<Command> {
         let doc = self.doc();
-        let mut cmds = Vec::new();
+        // The selected objects of each layer, by their place in it.
+        let mut by_layer: Vec<(tracedraw_core::LayerId, Vec<(usize, ShapeId)>)> = Vec::new();
         for id in &self.selection {
             if let Ok((layer_id, idx)) = doc.locate(*id) {
-                let len = doc.layer(layer_id).map(|l| l.shapes.len()).unwrap_or(1);
-                let target = match op {
-                    0 => len.saturating_sub(1),
-                    1 => (idx + 1).min(len.saturating_sub(1)),
-                    2 => idx.saturating_sub(1),
-                    _ => 0,
-                };
-                if target != idx {
-                    cmds.push(Command::Reorder {
-                        shape: *id,
-                        layer: layer_id,
-                        index: target,
-                    });
+                match by_layer.iter_mut().find(|(l, _)| *l == layer_id) {
+                    Some((_, v)) => v.push((idx, *id)),
+                    None => by_layer.push((layer_id, vec![(idx, *id)])),
                 }
+            }
+        }
+        let mut cmds = Vec::new();
+        for (layer_id, mut picked) in by_layer {
+            let Ok(layer) = doc.layer(layer_id) else {
+                continue;
+            };
+            picked.sort();
+            picked.dedup();
+            // The layer's order as the moves change it.
+            let mut order: Vec<ShapeId> = layer.shapes.iter().map(|s| s.id).collect();
+            let len = order.len();
+            let n = picked.len();
+            // The moves, each with the place it goes to: the top ones first
+            // when going up, the bottom ones first when going down, so one
+            // moved does not pass another of the selection.
+            let moves: Vec<(ShapeId, usize)> = match op {
+                0 => picked
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(k, &(_, id))| (id, len - n + k))
+                    .collect(),
+                1 => picked
+                    .iter()
+                    .rev()
+                    .map(|&(idx, id)| (id, (idx + 1).min(len.saturating_sub(1))))
+                    .collect(),
+                2 => picked
+                    .iter()
+                    .map(|&(idx, id)| (id, idx.saturating_sub(1)))
+                    .collect(),
+                _ => picked
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(_, id))| (id, k))
+                    .collect(),
+            };
+            // One forward or back, an object stops below (above) the one
+            // of the selection that moved before it: the run moves as one.
+            let mut last: Option<usize> = None;
+            for (id, target) in moves {
+                let Some(now) = order.iter().position(|s| *s == id) else {
+                    continue;
+                };
+                let target = match (op, last) {
+                    (1, Some(l)) => target.min(l.saturating_sub(1)).max(now),
+                    (2, Some(l)) => target.max(l + 1).min(now),
+                    _ => target,
+                };
+                last = Some(target);
+                if now == target {
+                    continue;
+                }
+                let s = order.remove(now);
+                order.insert(target.min(order.len()), s);
+                cmds.push(Command::Reorder {
+                    shape: id,
+                    layer: layer_id,
+                    index: target,
+                });
             }
         }
         cmds
