@@ -9218,6 +9218,52 @@ fn freehand_clicks_add_nodes_and_a_double_click_ends_the_line() {
     assert_eq!(pts_of(&app).len(), 2);
 }
 
+/// #6647: Freehand, clicks placing straight segments and then a press
+/// and drag: the press is the line's next node and the drawn stretch goes
+/// on from it in the same curve, as it does from the last node when
+/// pressed on it. The line ended at its last click and the stretch became
+/// a curve of its own.
+#[test]
+fn a_freehand_drag_after_clicks_goes_on_in_the_same_curve() {
+    for press_at in [(190.0, 130.0), (160.0, 100.0)] {
+        let (ctx, mut app, _id) = setup();
+        app.set_tool(Tool::Freehand);
+        let view = app.view.clone();
+        let at = |x: f64, y: f64| view.to_screen(Point::new(x, y));
+        let before = shape_count(&app);
+        click_at(&ctx, &mut app, at(100.0, 100.0), Modifiers::NONE);
+        click_at(&ctx, &mut app, at(160.0, 100.0), Modifiers::NONE);
+        for _ in 0..60 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        drag(
+            &ctx,
+            &mut app,
+            at(press_at.0, press_at.1),
+            at(160.0, 160.0),
+            Modifiers::NONE,
+            Vec::new(),
+        );
+        assert!(app.curve.is_none());
+        assert_eq!(shape_count(&app), before + 1, "one curve: {press_at:?}");
+        check_ends(&app);
+    }
+}
+
+fn check_ends(app: &App) {
+    let path = last_path(app);
+    let els = path.elements();
+    let first = match els.first() {
+        Some(tracedraw_core::geometry::PathEl::MoveTo(p)) => *p,
+        other => panic!("{other:?}"),
+    };
+    let last = path.segments().last().expect("segments");
+    let ends = [first, kurbo::ParamCurve::end(&last)];
+    let ends_at = |q: Point| ends.iter().any(|e| (*e - q).hypot() < 1.0);
+    assert!(ends_at(Point::new(100.0, 100.0)), "{ends:?}");
+    assert!(ends_at(Point::new(160.0, 160.0)), "{ends:?}");
+}
+
 /// Freehand by clicks: a click on the first node of a line of three nodes
 /// or more closes it, where the pointer shows the close mark (#2339); it
 /// added a node there and the line went on, so a closed shape took a

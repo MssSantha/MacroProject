@@ -4556,7 +4556,30 @@ impl App {
             return;
         }
         if response.drag_started_by(PointerButton::Primary) {
-            // A line of clicks ends before a drag draws freehand.
+            // A drag while a line of clicks is being drawn goes on from
+            // it in the same curve: the press is the line's next node
+            // (its last one when pressed on it) and the freehand stroke
+            // starts there, so it joins the line once drawn. The line
+            // ended at its last click and the stroke became a curve of
+            // its own (#6647).
+            let mut p = p;
+            if self.tool == Tool::Freehand
+                && self.curve.as_ref().is_some_and(|c| !c.nodes.is_empty())
+            {
+                // (`p` is where the press was, at the drag's start.)
+                let press = p;
+                let reach = self.curve_end_reach_px() / self.view.zoom as f64;
+                let next = self.curve_point(self.snap_point(press), self.constrain_held(&mods));
+                if let Some(c) = self.curve.as_mut() {
+                    match c.nodes.last() {
+                        Some(last) if (last.0 - press).hypot() <= reach => p = last.0,
+                        _ => {
+                            c.nodes.push((next, None));
+                            p = next;
+                        }
+                    }
+                }
+            }
             if self.curve.as_ref().is_some_and(|c| c.nodes.len() >= 2) {
                 self.finish_curve();
             }
