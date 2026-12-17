@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Android: the APKs are signed with the project's fixed key, the one the Play bundle is signed with, once the build has it; each build made a debug key of its own, so Android refused to install a newer APK over the one on the device and it had to be removed first (D#6540). Moving from an earlier APK still needs that one removal.
 - Hebrew and Arabic names in the Save As name field, the new drawing's name field and the dialog's list of files read right to left letter by letter; since 0.61.1 the words ran from right to left but the letters of each word read mirrored, as the text was turned round twice (#6476).
 - `.cdr` files: black and white (1-bit), grayscale and indexed pictures open in their own colour mode, also when they have see-through pixels or a 1-bit picture has colours of its own; they opened as RGB pictures. A duotone picture opens as a grayscale one (#6554).
 - SVG import: colours written as CSS `light-dark(light, dark)`, as diagram editors save them, come in as their light colour; they came in black, so white boxes behind labels turned black and lines coloured only that way were lost (#6553).
