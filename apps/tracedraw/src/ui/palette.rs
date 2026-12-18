@@ -131,7 +131,7 @@ fn name_list(
                 let label = if name.trim().is_empty() {
                     color_values(*c)
                 } else {
-                    name.clone()
+                    crate::color_names::shown(name, *c).into_owned()
                 };
                 painter.with_clip_rect(line).text(
                     pos2(cell.right() + 6.0, line.center().y),
@@ -621,6 +621,7 @@ pub fn swatch_marks(
 
 /// Tooltip of a swatch: the colour's name, then its values.
 pub fn swatch_tip(name: &str, c: Color) -> String {
+    let name = crate::color_names::shown(name, c);
     let values = color_values(c);
     if name.is_empty() {
         values
@@ -635,6 +636,7 @@ pub fn swatch_tip_ui(ui: &mut Ui, name: &str, c: Color) {
     ui.spacing_mut().item_spacing.y = 1.0;
     let size = ui.style().text_styles[&egui::TextStyle::Body].size;
     if !name.is_empty() {
+        let name = crate::color_names::shown(name, c);
         ui.label(egui::RichText::new(name).font(crate::theme::bold(size)));
     }
     ui.label(color_lines(c));

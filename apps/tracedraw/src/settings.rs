@@ -1834,6 +1834,10 @@ pub struct Settings {
     /// cursor (#5954). Off at first.
     #[serde(default)]
     pub alt_arrows_scroll_typing: bool,
+    /// Options > Edit: the colour names of the built-in palettes show in
+    /// the interface language (#6395). Off at first: in English.
+    #[serde(default)]
+    pub color_names_translated: bool,
     /// Options > Edit: Shift held while turning a guideline by its
     /// rotation handle turns it to the pointer's own angle instead of
     /// whole degrees (#5847). Off at first.
@@ -4054,6 +4058,7 @@ impl Default for Settings {
             text_key_edits_selected_text: false,
             drag_selected_text: false,
             alt_arrows_scroll_typing: false,
+            color_names_translated: false,
             guide_rotate_shift_free: false,
             layer_menu_delete_empty: false,
             bitmap_size_in_mb: false,

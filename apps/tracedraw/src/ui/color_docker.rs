@@ -1770,7 +1770,7 @@ fn palette_view(app: &mut App, ui: &mut Ui) -> Option<(Color, bool)> {
                 Stroke::new(if resp.hovered() { 1.5 } else { 0.5 }, Tokens::icon()),
                 egui::StrokeKind::Inside,
             );
-            let resp = resp.rich_tip(name);
+            let resp = resp.rich_tip(crate::color_names::shown(name, *c).into_owned());
             if resp.clicked() {
                 out = Some((*c, false));
             } else if resp.secondary_clicked() {
