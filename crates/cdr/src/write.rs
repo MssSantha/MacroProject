@@ -3986,7 +3986,7 @@ pub(crate) fn mark_node_types(types: &mut [u8]) {
 /// paragraph text that goes out as one artistic text a line, the box of
 /// those lines (the frame's box is not in the file); else its own.
 fn drawn_bounds(s: &Shape) -> Rect {
-    tracedraw_core::document::paragraph_lines(&s.kind)
+    tracedraw_core::document::paragraph_lines_preserving_align(&s.kind)
         .and_then(|kinds| {
             kinds
                 .into_iter()
@@ -7457,7 +7457,7 @@ impl<'a> Writer<'a> {
         let lines = if self.writes_frame(s) {
             None
         } else {
-            tracedraw_core::document::paragraph_lines(&s.kind)
+            tracedraw_core::document::paragraph_lines_preserving_align(&s.kind)
         };
         if let Some(kinds) = lines {
             let children: Vec<Shape> = kinds
