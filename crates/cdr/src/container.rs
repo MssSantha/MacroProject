@@ -26,7 +26,31 @@ pub fn page_preview(bytes: &[u8], container: &Container) -> Option<crate::spot::
 pub(crate) fn zip_page_preview<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
 ) -> Option<crate::spot::Preview> {
-    for name in ["previews/page1.png", "metadata/thumbnails/page1.bmp"] {
+    zip_picture(
+        archive,
+        ["previews/page1.png", "metadata/thumbnails/page1.bmp"],
+    )
+}
+
+/// The drawing can extend past the paper. Keep this separate from the
+/// page picture that the reader samples for spot colours.
+pub(crate) fn zip_thumbnail<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Option<crate::spot::Preview> {
+    zip_picture(
+        archive,
+        [
+            "previews/thumbnail.png",
+            "metadata/thumbnails/thumbnail.bmp",
+        ],
+    )
+}
+
+fn zip_picture<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    names: [&str; 2],
+) -> Option<crate::spot::Preview> {
+    for name in names {
         let Ok(f) = archive.by_name(name) else {
             continue;
         };

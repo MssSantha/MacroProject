@@ -10430,16 +10430,12 @@ pub fn render_area_image_on_desk(
     Some(out)
 }
 
-/// How far around the page, in page sizes, [`whole_page_area`] reaches:
-/// an object left far out on the desktop does not shrink the rest to dots.
+/// Margin in page sizes around the main artwork when ignoring stray marks.
 pub const WHOLE_PAGE_REACH: f64 = 3.0;
 
-/// Everything drawn on the page and beside it on the desktop (page
-/// coordinates, mm), up to [`WHOLE_PAGE_REACH`] page sizes away: what a
-/// file's thumbnail shows (#2357). The drawing's own extent, not the
-/// page's, as zooming to all objects shows it (#3052: the page with a
-/// margin round it); the page when nothing is drawn. `None` without the
-/// page or with a page of no size.
+/// Frame the visible artwork in page coordinates (mm), including designs
+/// drawn entirely on the desktop (#2357, #3052). Empty drawings show the
+/// paper. A missing or invalid page has no thumbnail.
 pub fn whole_page_area(doc: &Document, page: PageId) -> Option<Rect> {
     let p = doc.page(page).ok()?;
     let (w, h) = (p.size.width, p.size.height);
@@ -10447,15 +10443,46 @@ pub fn whole_page_area(doc: &Document, page: PageId) -> Option<Rect> {
         return None;
     }
     let sheet = Rect::new(0.0, 0.0, w, h);
-    let reach = sheet.inflate(w * WHOLE_PAGE_REACH, h * WHOLE_PAGE_REACH);
-    let content = doc
-        .content_bounds(page)
-        .ok()
-        .flatten()
-        .filter(|b| [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()))
-        .map(|b| b.intersect(reach))
-        .filter(|b| b.width() > 0.0 || b.height() > 0.0);
-    Some(content.unwrap_or(sheet))
+    let span = |b: Rect| b.width().max(b.height());
+    let layers = doc.layers_for_page(page).ok()?;
+    let bounds = || {
+        layers
+            .iter()
+            .filter(|l| l.visible && !l.guides)
+            .flat_map(|l| &l.shapes)
+            .filter(|s| s.visible && s.opacity > 0.0 && !s.is_empty_path())
+            .map(|s| s.visual_bounds_with(&doc.symbols))
+            .filter(|b| b.is_finite() && span(*b).is_finite() && span(*b) > 0.0)
+    };
+    let mut boxes = bounds();
+    let Some(first) = boxes.next() else {
+        return Some(sheet);
+    };
+    let (mut area, mut largest) = (first, first);
+    for b in boxes {
+        area = area.union(b);
+        if span(b) > span(largest) {
+            largest = b;
+        }
+    }
+    // Only reconsider outliers if even the largest object would be smaller
+    // than one pixel on the Welcome Screen. Anchor the neighbourhood to
+    // the drawing, wherever it is, and always keep complete objects.
+    const THUMBNAIL_PX: f64 = 160.0;
+    if span(area) > THUMBNAIL_PX * span(largest) {
+        let reach = largest.inflate(w * WHOLE_PAGE_REACH, h * WHOLE_PAGE_REACH);
+        area = bounds()
+            .filter(|b| {
+                b.x0 <= reach.x1 && b.x1 >= reach.x0 && b.y0 <= reach.y1 && b.y1 >= reach.y0
+            })
+            .fold(largest, |a, b| a.union(b));
+    }
+    // A horizontal or vertical hairline can have a zero-size axis.
+    let pad = span(area) / THUMBNAIL_PX;
+    Some(area.inflate(
+        if area.width() <= 0.0 { pad } else { 0.0 },
+        if area.height() <= 0.0 { pad } else { 0.0 },
+    ))
 }
 
 /// The page with whatever lies beside it on the desktop

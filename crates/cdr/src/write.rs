@@ -165,7 +165,14 @@ pub fn document_to_cdr_version_with(doc: &Document, version: u16, previews: &Pre
             .position(|n| matches!(n, Node::Chunk(id, _) if id == b"vrsn"))
             .map_or(0, |i| i + 1);
         let mut extra = Vec::new();
-        if let Some(disp) = previews.pages.first().and_then(|p| disp(v, &p.data)) {
+        // RIFF has a single picture. Use the drawing thumbnail, including
+        // artwork off the paper. Older callers may supply only page pictures.
+        let picture = previews
+            .thumbnail
+            .as_ref()
+            .and_then(|p| disp(v, &p.data))
+            .or_else(|| previews.pages.first().and_then(|p| disp(v, &p.data)));
+        if let Some(disp) = picture {
             extra.push(chunk(b"DISP", disp));
         }
         let empty = vec![0u8; if v.unicode() { 2 } else { 128 }];
@@ -1257,13 +1264,22 @@ fn disp(v: Ver, png: &[u8]) -> Option<Vec<u8>> {
     let (sw, sh) = (pm.width() as f64, pm.height() as f64);
     let side: usize = if v.0 >= 13 { 128 } else { 96 };
     let scale = (side as f64 / sw).min(side as f64 / sh);
-    let (dw, dh) = (sw * scale, sh * scale);
-    let (ox, oy) = ((side as f64 - dw) / 2.0, (side as f64 - dh) / 2.0);
+    // The centre of an even-sized square lies between pixels. Give a
+    // thinner strip one row or column so a pixel centre still samples it.
+    let axis = |length: f64| {
+        if length * scale < 1.0 {
+            ((side / 2) as f64, 1.0 / length)
+        } else {
+            ((side as f64 - length * scale) / 2.0, scale)
+        }
+    };
+    let (ox, sx) = axis(sw);
+    let (oy, sy) = axis(sh);
     let px = pm.pixels();
     // The picture's colour at square pixel (x, y), top-down, on white.
     let sample = |x: usize, y: usize| -> [u8; 3] {
-        let fx = (x as f64 + 0.5 - ox) / scale;
-        let fy = (y as f64 + 0.5 - oy) / scale;
+        let fx = (x as f64 + 0.5 - ox) / sx;
+        let fy = (y as f64 + 0.5 - oy) / sy;
         if fx < 0.0 || fy < 0.0 || fx >= sw || fy >= sh {
             return [255, 255, 255];
         }

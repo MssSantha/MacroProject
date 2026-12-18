@@ -994,7 +994,13 @@ fn main() -> ExitCode {
                         // TRACEDRAW_CDR_EMBED_FONTS=1 embeds them.
                         let fonts = tracedraw_text::fonts();
                         tracedraw_cdr::write::Previews {
-                            thumbnail: pages.first().cloned(),
+                            thumbnail: tracedraw_io::whole_page_picture(&doc, 256)
+                                .map(|(data, width, height)| tracedraw_cdr::write::Png {
+                                    data,
+                                    width,
+                                    height,
+                                })
+                                .or_else(|| pages.first().cloned()),
                             pages,
                             painted_bitmaps: tracedraw_io::bitmap_fill_pictures(&doc),
                             fonts: doc
