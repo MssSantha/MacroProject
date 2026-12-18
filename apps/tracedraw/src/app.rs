@@ -7700,6 +7700,7 @@ impl App {
                 self.status = e.to_string();
             }
         }
+        self.scale_effects_after(std::slice::from_ref(&cmd));
         if let Some(k) = self.drawn_behind(&cmd) {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
@@ -10629,8 +10630,46 @@ impl App {
         if let Some(k) = keep {
             self.engine.amend(&k)?;
         }
+        self.scale_effects_after(cmds);
         self.remember_colors_of(cmds);
         Ok(())
+    }
+
+    /// With Options > Edit "Scale effects with the object" on, the
+    /// effects of the objects `cmds` just resized take the same factor, in
+    /// the same Undo step.
+    pub(crate) fn scale_effects_after(&mut self, cmds: &[Command]) {
+        if !self.settings.effects_scale_with_object {
+            return;
+        }
+        for cmd in cmds {
+            let Command::TransformShapes { shapes, transform } = cmd else {
+                continue;
+            };
+            // How much the area grows, as for an outline that scales with
+            // its object: a move, turn or mirror gives 1.
+            let factor = transform.determinant().abs().sqrt();
+            let changed: Vec<ShapeId> = shapes
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.doc().find_shape(*id).is_some_and(|s| {
+                        let mut scaled = s.clone();
+                        scaled.scale_effects(factor);
+                        scaled != *s
+                    })
+                })
+                .collect();
+            if changed.is_empty() {
+                continue;
+            }
+            if let Err(e) = self.engine.amend(&Command::ScaleEffects {
+                shapes: changed,
+                factor,
+            }) {
+                self.status = e.to_string();
+            }
+        }
     }
 
     /// Put `id`'s live effects back as they are now (those switched off

@@ -2354,6 +2354,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.knife_open_cut_tip",
             ));
         ui.checkbox(
+            &mut app.settings.effects_scale_with_object,
+            tr("options.effects_scale_with_object"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.effects_scale_with_object",
+            "options.effects_scale_with_object_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.copy_whole_layers,
             tr("options.copy_whole_layers"),
         )
