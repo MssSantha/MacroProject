@@ -1323,6 +1323,11 @@ pub struct Settings {
     /// piece is closed along the cut and keeps its fill.
     #[serde(default)]
     pub knife_open_cut: bool,
+    /// Options > Edit: resizing an object resizes the measures of its
+    /// effects with it, as Scale with Object does for an outline (#6501).
+    /// Off at first: effects keep their measures.
+    #[serde(default)]
+    pub effects_scale_with_object: bool,
     /// Options > Edit: Copy on a layer in the Objects docker keeps the
     /// whole layer (name, settings and every object, hidden and locked
     /// ones too) and Paste brings it in as a new layer, in this drawing or
@@ -3872,6 +3877,7 @@ impl Default for Settings {
             grid_along_constrained: false,
             copy_area_selection: false,
             knife_open_cut: false,
+            effects_scale_with_object: false,
             copy_whole_layers: false,
             more_envelope_presets: false,
             more_arrowheads: false,
