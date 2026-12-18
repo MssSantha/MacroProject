@@ -2907,6 +2907,9 @@ pub struct App {
     /// The Export docker's Add Slices grid: rows and columns each
     /// selected object's area is cut into.
     pub slice_grid: (u32, u32),
+    /// Add Slices cuts by the guidelines instead (#6570): off unless
+    /// ticked in the Export docker.
+    pub slice_by_guides: bool,
     /// The Frame Generator docker's settings.
     pub frame_gen: crate::frame_gen::FrameSettings,
     /// The Mockup docker's settings (Effects > Mockup).
@@ -4560,6 +4563,7 @@ impl App {
             symbol_brush_last: None,
             symbol_brush_stepped: false,
             slice_grid: (1, 1),
+            slice_by_guides: false,
             frame_gen: Default::default(),
             mockup: Default::default(),
             math: Default::default(),
@@ -12558,7 +12562,15 @@ impl App {
     /// by the update card (`ui/update_card.rs`). A copy
     /// installed from the Microsoft Store never checks: the Store updates it.
     pub fn update_tick(&mut self, now: u64, ctx: Option<egui::Context>) {
-        if crate::files::WEB || cfg!(test) || crate::updates::store_install() {
+        if crate::files::WEB || cfg!(test) {
+            return;
+        }
+        // An Android copy from the APK, when asked to (#6577): the daily
+        // check alone, with no first-start question.
+        if crate::updates::store_install() {
+            if crate::updates::apk_notice(self.settings.apk_update_notice) {
+                self.update_tick_daily(now, ctx);
+            }
             return;
         }
         self.update_tick_desktop(now, ctx);
@@ -12575,6 +12587,12 @@ impl App {
             }
             return;
         }
+        self.update_tick_daily(now, ctx);
+    }
+
+    /// The check once a day, and at every start while an update found
+    /// earlier is neither installed nor skipped.
+    fn update_tick_daily(&mut self, now: u64, ctx: Option<egui::Context>) {
         // Remember what the last check found, so that every start asks
         // again while the update is not installed (the card shows then).
         match self.updates.get() {

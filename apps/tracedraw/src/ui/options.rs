@@ -7559,6 +7559,16 @@ fn global_general_page(app: &mut App, ui: &mut Ui) {
         ui.checkbox(&mut app.settings.check_updates, tr("options.check_updates"))
             .rich_tip(tr("options.check_updates_tip"));
     }
+    // An Android copy from the release page's APK (#6577), off unless
+    // ticked: told when a newer release is out.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::updates::apk_install() {
+        ui.checkbox(
+            &mut app.settings.apk_update_notice,
+            tr("options.apk_update_notice"),
+        )
+        .rich_tip(tr("options.apk_update_notice_tip"));
+    }
     // AI agents on this computer and the open drawing (desktop only).
     #[cfg(not(target_arch = "wasm32"))]
     if adv && DesktopOnly::Agents.shown() {

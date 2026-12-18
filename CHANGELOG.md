@@ -48,6 +48,11 @@ full, row-by-row status.
 - `.cdr` saving (version 16 and later): graded transparency keeps where its run lies in the record of its greys, as files of the program that reads them hold it, and version 16 to 26 uniform transparency holds the value those files have before its amount; objects with a graded or uniform transparency opened solid in that program (#6407).
 - The drop shadow of a picture drawn smaller than its pixels is cast from the reduced copy shown, as the picture is; it was cast from the whole picture, so a page of large photos with shadows kept every photo's full pixels in memory and grew slow to edit, and a picture with fine see-through detail cast a speckled shadow (#6411).
 - Linux (X11): a failing connection to the display while the window's position is read no longer closes the program with an error report; the last position known is used (#6468).
+- Export panel: Add Slices can cut by the guidelines (By guidelines, off unless ticked): the area of the selection, or the whole page with nothing selected, is cut where the horizontal and vertical guidelines cross it, one asset for each piece, as the cards of a carousel post exported to one folder (#6570).
+- TraceCut, Find Duplicates: Cut shared edges once (off unless ticked) adds a copy of the outlines on which an edge two parts share is cut once, the drawing left as it is; the preview marks the shared edges (#6456).
+- Android, copies installed from the release page's APK: Options > Global > General > Tell me when a new version is out (off unless ticked) checks once a day for a newer release and shows the update card, whose button opens the release page to download the new APK. Copies from Google Play never ask (#6577).
+- Edit > Copy Without Effects: copies the selected objects without their bevel, contour, extrude, shadows and other effects, so a paste gives the plain text or shape; the originals keep theirs. It has no shortcut of its own (#6628).
+- Colour panel, Spot inks: Set color gives an ink the colour chosen in the panel, and every object and swatch using the ink shows it at once, each at its own tint, in one undo step; the ink keeps its name and plate (#6498).
 
 ## 0.61.1 (2026-12-16)
 

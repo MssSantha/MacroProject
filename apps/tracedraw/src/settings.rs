@@ -1741,6 +1741,12 @@ pub struct Settings {
     /// its own, so the first start makes no network connection unasked.
     #[serde(default)]
     pub update_check_asked: bool,
+    /// Options > Global > General, Android copies installed from the
+    /// release page's APK (#6577, off unless ticked): once a day ask GitHub
+    /// whether a newer release is out and show the update card, whose
+    /// button opens the release page. Google Play's copies never ask.
+    #[serde(default)]
+    pub apk_update_notice: bool,
     /// When that check last ran, seconds since 1970.
     #[serde(default)]
     pub last_update_check: u64,
@@ -4033,6 +4039,7 @@ impl Default for Settings {
             mcp_window: false,
             check_updates: true,
             update_check_asked: false,
+            apk_update_notice: false,
             last_update_check: 0,
             skipped_update: String::new(),
             pending_update: String::new(),
