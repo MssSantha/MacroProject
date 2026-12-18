@@ -2380,6 +2380,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.butt_shapes_tip",
             ));
         ui.checkbox(
+            &mut app.settings.mirror_from_origin,
+            tr("options.mirror_from_origin"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.mirror_from_origin",
+            "options.mirror_from_origin_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.table_style_many,
             tr("options.table_style_many"),
         )
@@ -5159,6 +5167,12 @@ fn command_items(app: &App, category: Option<&str>, filter: &str) -> Vec<Command
         for (id, _) in app.settings.shortcuts.iter().chain(&app.settings.node_shortcuts) {
             if id.starts_with(crate::ui::propbar::BAR_COMMAND) && !ids.contains(id) {
                 ids.push(id.clone());
+            }
+        }
+        // The text alignments, also before the text bar was shown (#6583).
+        for (id, _) in crate::ui::toolbar::text_align_commands() {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
         for id in ids {
@@ -8400,6 +8414,16 @@ fn background_page(app: &mut App, ui: &mut Ui) {
             }
         }
     }
+    // The background on screen only, as Print page background off does
+    // for printing (#6582).
+    ui.checkbox(
+        &mut app.settings.background_not_exported,
+        tr("options.background_not_exported"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.background_not_exported",
+        "options.background_not_exported_tip",
+    ));
 }
 
 fn bleed_page(app: &mut App, ui: &mut Ui) {
