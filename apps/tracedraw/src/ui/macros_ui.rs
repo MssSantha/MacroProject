@@ -1648,7 +1648,7 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
             Some(true) => {
                 let name = text.clone();
                 app.macros.renaming = None;
-                if let Err(e) = app.macros.rename(i, &name) {
+                if let Err(e) = rename_project(app, i, &name) {
                     app.status = e;
                 }
                 app.shortcut_editor.entries.clear();
@@ -1710,15 +1710,26 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
     }
     let mut pick: Option<(usize, Option<String>, Option<String>)> = None;
     let mut run = None;
+    let remember = app.settings.macros_remember_collapsed;
+    let mut folded = None;
     egui::ScrollArea::vertical()
         .id_salt("macro_tree")
         .show(ui, |ui| {
             for (pi, p) in app.macros.projects.iter().enumerate() {
                 let macros = p.macros();
+                // Remembered, the state follows the project rather than
+                // its place in the list.
+                let key = p.file_name();
+                let (id, open) = if remember {
+                    let open = !app.settings.macros_collapsed.contains(&key);
+                    (ui.id().with(("macro_project", &key)), open)
+                } else {
+                    (ui.id().with(("macro_project", pi)), true)
+                };
                 let head = egui::collapsing_header::CollapsingState::load_with_default_open(
                     ui.ctx(),
-                    ui.id().with(("macro_project", pi)),
-                    true,
+                    id,
+                    open,
                 );
                 let (toggle, _, _) = head
                     .show_header(ui, |ui| {
@@ -1823,8 +1834,22 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
                         }
                     });
                 toggle.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
+                if remember
+                    && egui::collapsing_header::CollapsingState::load(ui.ctx(), id)
+                        .is_some_and(|c| c.is_open() != open)
+                {
+                    folded = Some((key, open));
+                }
             }
         });
+    if let Some((key, was_open)) = folded {
+        if was_open {
+            app.settings.macros_collapsed.insert(key);
+        } else {
+            app.settings.macros_collapsed.remove(&key);
+        }
+        app.save_settings();
+    }
     if let Some(p) = pick {
         app.macros.chosen = Some(p);
     }
@@ -1880,6 +1905,20 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
         }
         _ => {}
     }
+}
+
+/// Rename project `i`; a collapsed one stays collapsed under its new name
+/// (#6471).
+fn rename_project(app: &mut App, i: usize, name: &str) -> Result<(), String> {
+    let old = app.macros.projects.get(i).map(|p| p.file_name());
+    app.macros.rename(i, name)?;
+    if let (Some(old), Some(p)) = (old, app.macros.projects.get(i)) {
+        if app.settings.macros_collapsed.remove(&old) {
+            app.settings.macros_collapsed.insert(p.file_name());
+            app.save_settings();
+        }
+    }
+    Ok(())
 }
 
 /// Delete what the manager has chosen: a whole project (as Unload does),
@@ -2778,5 +2817,66 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(grown.is_some_and(|g| g <= 0.5), "{grown:?}");
+    }
+
+    /// #6471: with the option on, a project left collapsed in the Macro
+    /// Manager starts collapsed in the next session, also after a rename;
+    /// off, nothing is kept.
+    #[test]
+    fn collapsed_projects_are_remembered_when_asked() {
+        use tracedraw_vba_project as vp;
+        let dir = std::env::temp_dir().join(format!("tracedraw-macros-fold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = |remember: bool, folded: &std::collections::BTreeSet<String>| {
+            let mut app = App::headless();
+            app.macros.dir = Some(dir.clone());
+            app.settings.macros_remember_collapsed = remember;
+            app.settings.macros_collapsed = folded.clone();
+            app
+        };
+        // The module's row is drawn only while its project is open.
+        let module_shown = |app: &mut App, ctx: &Context| {
+            let mut out = ctx.run_ui(Default::default(), |ui| manager(app, ui));
+            out.textures_delta.clear();
+            out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text().contains("Helpers"),
+                _ => false,
+            })
+        };
+        let nothing = Default::default();
+        let mut app = session(true, &nothing);
+        app.macros.ensure_loaded();
+        let project = vp::Project {
+            name: "Tools".into(),
+            modules: vec![vp::Module {
+                name: "Helpers".into(),
+                kind: vp::ModuleKind::Standard,
+                source: "Sub One()\r\nEnd Sub\r\n".into(),
+                has_source: true,
+                read_only: false,
+                private: false,
+            }],
+            code_page: 1252,
+            ..Default::default()
+        };
+        app.macros.install(project, None).unwrap();
+        assert!(module_shown(&mut app, &Context::default()));
+        assert!(app.settings.macros_collapsed.is_empty());
+
+        let file = app.macros.projects[0].file_name();
+        let folded: std::collections::BTreeSet<String> = [file].into();
+        let mut app = session(true, &folded);
+        assert!(!module_shown(&mut app, &Context::default()));
+        assert_eq!(app.settings.macros_collapsed, folded);
+        rename_project(&mut app, 0, "Renamed").unwrap();
+        let renamed = app.macros.projects[0].file_name();
+        assert_eq!(app.settings.macros_collapsed, [renamed].into());
+        assert!(!module_shown(&mut app, &Context::default()));
+
+        let kept = app.settings.macros_collapsed.clone();
+        let mut app = session(false, &kept);
+        assert!(module_shown(&mut app, &Context::default()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
